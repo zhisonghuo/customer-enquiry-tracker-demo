@@ -229,6 +229,15 @@ def test_cache_file_that_was_committed_still_blocks(repo):
     assert repo.check() == 1
 
 
+def test_teams_channel_ending_passes_but_the_channel_id_blocks(repo, capsys):
+    repo.env.write_text("CHANNEL_ID=19:abcdef" + "@" + "thread.tacv2\n", encoding="utf-8")
+    repo.write("ok.md", "Every channel ID ends in thread.tacv2.\n")
+    assert repo.check() == 0
+    repo.write("bad.md", "post to 19:abcdef" + "@" + "thread.tacv2\n")
+    assert repo.check() == 1
+    assert "bad.md:1: private value (CHANNEL_ID)" in capsys.readouterr().out
+
+
 def test_only_tenant_addresses_give_a_tenant_word(repo):
     with repo.env.open("a", encoding="utf-8") as env:
         env.write("CHANNEL_ID=19:abcdef" + "@" + "thread.tacv2\nMIA_UPN=mia" + "@" + "wallabyco.onmicro" + "soft.com\n")

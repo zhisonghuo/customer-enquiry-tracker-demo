@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import check_public, envfile  # noqa: E402
 
 NO_REPLY = "@users.noreply.github.com"
+PUBLIC_HOSTS = ("thread.tacv2",)  # the same ending on every Teams channel ID
 MADE_UP = ("MAILBOX", "CUSTOMER_")  # mailboxes with made-up names: the name may be public, the address may not
 
 
@@ -43,7 +44,7 @@ def private_terms(env_path: Path) -> dict[str, re.Pattern[str]]:
             host = re.sub(r"^https?://", "", value, flags=re.I).split("/")[0]
         elif "@" in value:
             account, host = value.lower().split("@", 1)
-        if host:
+        if host and host not in PUBLIC_HOSTS:
             found.add(host)
         if host and ("://" in value or host.lower().endswith(".onmicrosoft.com")):
             found.add(host.split(".")[0])
