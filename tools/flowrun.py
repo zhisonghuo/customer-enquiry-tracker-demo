@@ -8,6 +8,7 @@ from datetime import datetime
 import requests
 
 from tools.dataverse import Dataverse, azure_token
+from tools.lists import patient_session
 
 API = "/providers/Microsoft.PowerApps/apis/"
 REFERENCES = {"shared_office365": "zhisong_ceoutlook", "shared_sharepointonline": "zhisong_cesharepoint",
@@ -44,7 +45,7 @@ class TemporaryFlow:
 
     def __init__(self, dv: Dataverse, name: str, trigger: dict, actions: dict):
         self.dv, self.name, self.body = dv, name, definition(trigger, actions)
-        self.http = requests.Session()
+        self.http = patient_session()
         self.http.headers["Authorization"] = "Bearer " + azure_token("https://service.flow.microsoft.com/", dv.settings)
 
     def __enter__(self) -> "TemporaryFlow":

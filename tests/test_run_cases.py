@@ -1,5 +1,6 @@
 import json
 
+from tools.lists import patient_session
 from tools.run_cases import CASES, SENDERS, burst_differences, compare
 
 ENQUIRY = {"case": "T1", "stage": "New", "guests": "60", "budget": {"has": "1,500"}}
@@ -62,3 +63,8 @@ def test_burst_reports_a_duplicate_enquiry_a_second_attempt_and_a_lost_email():
     assert burst_differences(burst_log(), [{"CEEmail": c} for c in "abcc"], 3, 20)
     assert burst_differences(burst_log(CEAttempts=2.0), [{"CEEmail": c} for c in "abc"], 3, 20)
     assert burst_differences(burst_log()[:19], [{"CEEmail": c} for c in "abc"], 3, 20)
+
+
+def test_only_reading_is_repeated():
+    retry = patient_session().get_adapter("https://example.com").max_retries
+    assert retry.total == 5 and retry.allowed_methods == ("GET",)

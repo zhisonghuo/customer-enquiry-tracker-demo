@@ -113,11 +113,14 @@ def send_together(dv: Dataverse, emails: list[dict], references: dict[str, str])
         raise RuntimeError(f"not sent: {failed}")
 
 
-def send_all(data: dict) -> None:
-    lists, dv, rows = Lists(), Dataverse(), 0
-    if lists.rows("Email log") or lists.rows("Enquiries"):
+def send_all(data: dict, first_wave: int = 1) -> None:
+    lists, dv = Lists(), Dataverse()
+    rows = sum(len(wave["emails"]) for wave in data["waves"][:first_wave - 1])
+    if first_wave > 1:
+        wait_until_done(lists, rows, 300)
+    elif lists.rows("Email log") or lists.rows("Enquiries"):
         raise SystemExit("the lists are not empty; run tools/reset_demo.py first")
-    for number, wave in enumerate(data["waves"], 1):
+    for number, wave in enumerate(data["waves"][first_wave - 1:], first_wave):
         start = time.time()
         state, ids = read_state(lists)
         for step in wave["first"]:
@@ -186,11 +189,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", choices=("send", "check", "again", "burst"))
     parser.add_argument("part", nargs="?", choices=("before", "after"), default="before")
+    parser.add_argument("--from-wave", type=int, default=1, metavar="N", help="continue a run that was interrupted")
     parser.add_argument("--save", type=Path)
     args = parser.parse_args()
     data = json.loads(CASES.read_text(encoding="utf-8"))
     if args.what == "send":
-        send_all(data)
+        send_all(data, args.from_wave)
         return 0
     if args.what in ("again", "burst"):
         lines = again(Lists()) if args.what == "again" else burst(Lists())

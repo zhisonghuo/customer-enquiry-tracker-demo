@@ -2,16 +2,25 @@
 from __future__ import annotations
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 
 from tools import envfile, signin
 
 CHANGE, REMOVE = ({"X-HTTP-Method": method, "IF-MATCH": "*"} for method in ("MERGE", "DELETE"))
 
 
+def patient_session() -> requests.Session:
+    """Reading is repeated when the connection breaks or the service is busy; a change is never sent twice."""
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=1, status_forcelist=(429, 502, 503, 504), allowed_methods=("GET",), raise_on_status=False)))
+    return session
+
+
 class Lists:
     def __init__(self):
         self.settings = envfile.read()
-        self.http = requests.Session()
+        self.http = patient_session()
         self.http.headers.update({"Authorization": "Bearer " + signin.token("sharepoint"), "Accept": "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata"})
 
     def _call(self, method: str, path: str, body: dict | None = None, headers: dict | None = None) -> dict:
