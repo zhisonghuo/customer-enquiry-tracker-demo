@@ -186,6 +186,8 @@ def run(args: argparse.Namespace) -> Checker:
 
     checker = Checker(deny, private)
     count = check_files(root, checker)
+    if not count:
+        raise CheckFailed("there are no files to check")
     check_gitleaks("dir", root, checker)
     commits = 0
     if not args.path:

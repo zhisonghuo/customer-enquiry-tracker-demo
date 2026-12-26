@@ -211,6 +211,12 @@ def test_missing_folder_blocks(repo, tmp_path):
     assert repo.check("--path", str(tmp_path / "nowhere")) == 1
 
 
+def test_folder_without_files_blocks(repo, tmp_path):
+    empty = tmp_path / "export"
+    empty.mkdir()
+    assert repo.check("--path", str(empty)) == 1
+
+
 def test_claude_co_author_line_is_allowed(repo):
     repo.write("a.md", "ok\n")
     repo.commit("add a\n\nCo-Authored-By: Claude <noreply" + "@" + "anthropic.com>")
