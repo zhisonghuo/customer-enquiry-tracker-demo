@@ -1,0 +1,48 @@
+import json
+
+from tools.run_cases import CASES, SENDERS, compare
+
+ENQUIRY = {"case": "T1", "stage": "New", "guests": "60", "budget": {"has": "1,500"}}
+ROW = {"case": "T1", "status": "Done"}
+EXPECTED = {"enquiries": {"In Summer lunch": ENQUIRY}, "log": {"In Summer lunch": ROW}}
+
+
+def actual(**changes):
+    return {"enquiries": {"In Summer lunch": {"stage": "New", "guests": "60", "budget": "about 1,500 euros", **changes}}, "log": {"In Summer lunch": {"status": "Done"}}}
+
+
+def test_everything_right_gives_no_differences():
+    assert compare(EXPECTED, actual()) == []
+
+
+def test_extra_enquiry_is_reported():
+    found = actual()
+    found["enquiries"]["In Something else"] = {"stage": "New"}
+    (line,) = compare(EXPECTED, found)
+    assert "In Something else" in line and "not expected" in line
+
+
+def test_wrong_stage_is_reported():
+    (line,) = compare(EXPECTED, actual(stage="Confirmed"))
+    assert line.startswith("T1") and "Confirmed" in line and "New" in line
+
+
+def test_missing_row_is_reported():
+    found = actual()
+    found["log"] = {}
+    (line,) = compare(EXPECTED, found)
+    assert "missing" in line and "In Summer lunch" in line
+
+
+def test_cases_are_complete():
+    data = json.loads(CASES.read_text(encoding="utf-8"))
+    named = {r["case"] for part in ("before", "after") for kind in data["expected"][part].values() for r in kind.values()}
+    listed = set(data["cases"])
+    assert listed == {f"T{i}" for i in range(1, 22)}
+    covered = " ".join(named)
+    for case in ("T1", "T2", "T3", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T13", "T14", "T15", "T18", "T19", "T20"):
+        assert case in covered.replace(",", " ").split(), case
+    for wave in data["waves"]:
+        for email in wave["emails"]:
+            assert email["from"] in SENDERS
+            assert "@" not in email["text"].replace("@harbourbooks.example", "")
