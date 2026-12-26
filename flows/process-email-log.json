@@ -257,7 +257,7 @@
                       "parameters": {
                         "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
                         "parameters/method": "GET",
-                        "parameters/uri": "_api/web/lists/getbytitle('Email log')/items?$select=Id,Title,CEMessageId,CEDirection,CEFrom,CETo,CEReceived,CEText,CEConversation,CEStatus,CEAttempts&$orderby=CEReceived,Id&$top=1&$filter=CEStatus eq 'New' or CEStatus eq 'Processing'",
+                        "parameters/uri": "_api/web/lists/getbytitle('Email log')/items?$select=Id,Title,CEMessageId,CEDirection,CEFrom,CETo,CEReceived,CEText,CEConversation,CEStatus,CEAttempts,CEType,CEAnswer,CEEnquiryId,CEDecision&$orderby=CEReceived,Id&$top=1&$filter=CEStatus eq 'New' or CEStatus eq 'Processing' or (CEStatus eq 'Needs checking' and CEDecision ne null)",
                         "parameters/headers": {
                           "Accept": "application/json;odata=minimalmetadata",
                           "Content-Type": "application/json;odata=nometadata"
@@ -443,7 +443,7 @@
                                       "and": [
                                         {
                                           "equals": [
-                                            "@and(equals(outputs('Row')?['CEDirection'], 'In'), not(empty(body('Subject_to_ignore'))))",
+                                            "@and(equals(outputs('Row')?['CEDirection'], 'In'), not(not(empty(outputs('Row')?['CEDecision']))), not(empty(body('Subject_to_ignore'))))",
                                             true
                                           ]
                                         }
@@ -482,39 +482,59 @@
                                     },
                                     "else": {
                                       "actions": {
-                                        "Read_email": {
+                                        "Answer_is_saved_already": {
                                           "runAfter": {},
-                                          "type": "OpenApiConnection",
-                                          "inputs": {
-                                            "host": {
-                                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
-                                              "connectionName": "shared_commondataserviceforapps",
-                                              "operationId": "aibuilderpredict_customprompt"
-                                            },
-                                            "parameters": {
-                                              "recordId": "{{prompt:CE Read email}}",
-                                              "item/requestv2/direction": "@outputs('Row')?['CEDirection']",
-                                              "item/requestv2/subject": "@coalesce(outputs('Row')?['Title'], '')",
-                                              "item/requestv2/text": "@coalesce(outputs('Row')?['CEText'], '')",
-                                              "item/requestv2/received": "@formatDateTime(outputs('Row')?['CEReceived'], 'yyyy-MM-dd')",
-                                              "item/requestv2/eventTypes": "@join(outputs('Event_types'), ', ')"
-                                            },
-                                            "authentication": "@parameters('$authentication')"
+                                          "type": "If",
+                                          "expression": {
+                                            "and": [
+                                              {
+                                                "equals": [
+                                                  "@and(not(empty(outputs('Row')?['CEDecision'])), not(empty(outputs('Row')?['CEAnswer'])))",
+                                                  true
+                                                ]
+                                              }
+                                            ]
                                           },
-                                          "limit": {
-                                            "timeout": "PT2M"
-                                          }
+                                          "actions": {},
+                                          "else": {
+                                            "actions": {
+                                              "Read_email": {
+                                                "runAfter": {},
+                                                "type": "OpenApiConnection",
+                                                "inputs": {
+                                                  "host": {
+                                                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+                                                    "connectionName": "shared_commondataserviceforapps",
+                                                    "operationId": "aibuilderpredict_customprompt"
+                                                  },
+                                                  "parameters": {
+                                                    "recordId": "{{prompt:CE Read email}}",
+                                                    "item/requestv2/direction": "@outputs('Row')?['CEDirection']",
+                                                    "item/requestv2/subject": "@coalesce(outputs('Row')?['Title'], '')",
+                                                    "item/requestv2/text": "@coalesce(outputs('Row')?['CEText'], '')",
+                                                    "item/requestv2/received": "@formatDateTime(outputs('Row')?['CEReceived'], 'yyyy-MM-dd')",
+                                                    "item/requestv2/eventTypes": "@join(outputs('Event_types'), ', ')"
+                                                  },
+                                                  "authentication": "@parameters('$authentication')"
+                                                },
+                                                "limit": {
+                                                  "timeout": "PT2M"
+                                                }
+                                              }
+                                            }
+                                          },
+                                          "description": "After a decision by a person, the saved answer is used. The AI doesn't read the email again."
                                         },
                                         "Answer": {
                                           "runAfter": {
-                                            "Read_email": [
+                                            "Answer_is_saved_already": [
                                               "Succeeded"
                                             ]
                                           },
                                           "type": "ParseJson",
                                           "description": "An answer in another form fails here and counts as a failed attempt.",
                                           "inputs": {
-                                            "content": "@outputs('Read_email')?['body']?['responsev2']?['predictionOutput']?['text']",
+                                            "content": "@if(and(not(empty(outputs('Row')?['CEDecision'])), not(empty(outputs('Row')?['CEAnswer']))), outputs('Row')?['CEAnswer'], outputs('Read_email')?['body']?['responsev2']?['predictionOutput']?['text'])",
                                             "schema": {
                                               "type": "object",
                                               "required": [
@@ -723,7 +743,7 @@
                                             ]
                                           },
                                           "type": "Compose",
-                                          "inputs": "@if(equals(outputs('Row')?['CEDirection'], 'In'), toLower(outputs('Row')?['CEFrom']), coalesce(first(body('Recipients')), ''))"
+                                          "inputs": "@if(and(equals(outputs('Row')?['CEDirection'], 'In'), contains(outputs('Staff'), toLower(outputs('Row')?['CEFrom']))), if(and(contains(toLower(if(equals(body('Answer')?['fields']?['customerEmail']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customerEmail']?['value'], '')), '')), '@'), not(contains(outputs('Staff'), toLower(if(equals(body('Answer')?['fields']?['customerEmail']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customerEmail']?['value'], '')), ''))))), take(toLower(if(equals(body('Answer')?['fields']?['customerEmail']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customerEmail']?['value'], '')), '')), 255), ''), if(equals(outputs('Row')?['CEDirection'], 'In'), toLower(outputs('Row')?['CEFrom']), coalesce(first(body('Recipients')), '')))"
                                         },
                                         "Kind": {
                                           "runAfter": {
@@ -843,7 +863,7 @@
                                             "parameters": {
                                               "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
                                               "parameters/method": "GET",
-                                              "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items?$select=Id,Title,CEEmail,CEStage,CELastEmail,CEProposalSent,CECheck,CEReason,CESource,CEApplied,CEEventType,CEEventDate,CEGuests,CELocation,CEBudget,CEPhone,CERequests&$orderby=Id desc&$top=200&$filter=CESource eq '@{encodeUriComponent(replace(outputs('Row')?['CEMessageId'], '''', ''''''))}' or Title eq '@{outputs('Reference')}' or CEEmail eq '@{encodeUriComponent(replace(if(empty(outputs('Address')), '(none)', outputs('Address')), '''', ''''''))}'@{join(body('ID_filter'), '')}",
+                                              "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items?$select=Id,Title,CEEmail,CEStage,CELastEmail,CEProposalSent,CECheck,CEReason,CESource,CEApplied,CEEventType,CEEventDate,CEGuests,CELocation,CEBudget,CEPhone,CERequests&$orderby=Id desc&$top=200&$filter=CESource eq '@{encodeUriComponent(replace(outputs('Row')?['CEMessageId'], '''', ''''''))}' or Title eq '@{outputs('Reference')}' or CEEmail eq '@{encodeUriComponent(replace(if(empty(outputs('Address')), '(none)', outputs('Address')), '''', ''''''))}'@{join(body('ID_filter'), '')} or Id eq @{coalesce(outputs('Row')?['CEEnquiryId'], 0)}",
                                               "parameters/headers": {
                                                 "Accept": "application/json;odata=minimalmetadata",
                                                 "Content-Type": "application/json;odata=nometadata"
@@ -905,14 +925,26 @@
                                             "where": "@and(not(empty(outputs('Address'))), equals(toLower(coalesce(item()?['CEEmail'], '')), outputs('Address')))"
                                           }
                                         },
-                                        "Matched_by": {
+                                        "Chosen": {
                                           "runAfter": {
                                             "By_address": [
                                               "Succeeded"
                                             ]
                                           },
+                                          "type": "Query",
+                                          "inputs": {
+                                            "from": "@body('Possible_enquiries')?['value']",
+                                            "where": "@equals(item()?['Id'], outputs('Row')?['CEEnquiryId'])"
+                                          }
+                                        },
+                                        "Matched_by": {
+                                          "runAfter": {
+                                            "Chosen": [
+                                              "Succeeded"
+                                            ]
+                                          },
                                           "type": "Compose",
-                                          "inputs": "@if(not(empty(body('By_thread'))), 'Thread', if(not(empty(body('By_reference'))), 'Reference', if(not(empty(body('By_address'))), 'Address', '')))"
+                                          "inputs": "@if(or(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), equals(outputs('Row')?['CEDecision'], 'Ignore')), 'Person', if(not(empty(body('By_thread'))), 'Thread', if(not(empty(body('By_reference'))), 'Reference', if(not(empty(body('By_address'))), 'Address', ''))))"
                                         },
                                         "Found": {
                                           "runAfter": {
@@ -921,7 +953,7 @@
                                             ]
                                           },
                                           "type": "Compose",
-                                          "inputs": "@if(equals(outputs('Matched_by'), 'Thread'), body('By_thread'), if(equals(outputs('Matched_by'), 'Reference'), body('By_reference'), body('By_address')))"
+                                          "inputs": "@if(equals(outputs('Matched_by'), 'Person'), body('Chosen'), if(equals(outputs('Matched_by'), 'Thread'), body('By_thread'), if(equals(outputs('Matched_by'), 'Reference'), body('By_reference'), body('By_address'))))"
                                         },
                                         "Open": {
                                           "runAfter": {
@@ -942,7 +974,7 @@
                                             ]
                                           },
                                           "type": "Compose",
-                                          "inputs": "@if(equals(length(body('Open')), 1), 'one', if(greater(length(body('Open')), 1), 'several', if(empty(outputs('Found')), 'none', 'closed')))"
+                                          "inputs": "@if(or(equals(length(body('Open')), 1), and(equals(outputs('Matched_by'), 'Person'), not(empty(outputs('Found'))))), 'one', if(greater(length(body('Open')), 1), 'several', if(empty(outputs('Found')), 'none', 'closed')))"
                                         },
                                         "Enquiry": {
                                           "runAfter": {
@@ -963,7 +995,7 @@
                                           "inputs": "@if(and(equals(outputs('Kind'), 'other'), contains(createArray('one', 'none'), outputs('Match')), or(not(empty(if(contains(outputs('Event_types'), if(equals(body('Answer')?['fields']?['eventType']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventType']?['value'], '')), '')), if(equals(body('Answer')?['fields']?['eventType']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventType']?['value'], '')), ''), ''))), not(empty(take(if(equals(body('Answer')?['fields']?['eventDate']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventDate']?['value'], '')), ''), 10))), not(empty(if(isInt(if(equals(body('Answer')?['fields']?['guests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['guests']?['value'], '')), '')), string(int(if(equals(body('Answer')?['fields']?['guests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['guests']?['value'], '')), ''))), ''))), not(empty(take(if(equals(body('Answer')?['fields']?['location']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['location']?['value'], '')), ''), 255))), not(empty(take(if(equals(body('Answer')?['fields']?['budget']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['budget']?['value'], '')), ''), 255))), not(empty(take(if(equals(body('Answer')?['fields']?['specialRequests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['specialRequests']?['value'], '')), ''), 2000))))), 'details', outputs('Kind'))",
                                           "description": "A short email such as 'our budget is 2,500 euros' looks like 'other' to the AI. If it holds event details, it counts as new details, so nothing gets lost."
                                         },
-                                        "Rule": {
+                                        "Automatic_rule": {
                                           "runAfter": {
                                             "Kind_for_the_rule": [
                                               "Succeeded"
@@ -971,8 +1003,20 @@
                                           },
                                           "type": "Compose",
                                           "inputs": {
-                                            "action": "@if(not(empty(body('Already_applied'))), 'already', if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'person', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['action'], 'person')))",
-                                            "reason": "@if(not(empty(body('Already_applied'))), '', if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'The reference in this email belongs to an enquiry of another customer.', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['reason'], 'There is no rule for this email.')))"
+                                            "action": "@if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'person', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['action'], 'person'))",
+                                            "reason": "@if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'The reference in this email belongs to an enquiry of another customer.', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['reason'], 'There is no rule for this email.'))"
+                                          }
+                                        },
+                                        "Rule": {
+                                          "runAfter": {
+                                            "Automatic_rule": [
+                                              "Succeeded"
+                                            ]
+                                          },
+                                          "type": "Compose",
+                                          "inputs": {
+                                            "action": "@if(equals(outputs('Row')?['CEDecision'], 'Ignore'), 'ignore', if(not(empty(body('Already_applied'))), 'already', if(equals(outputs('Row')?['CEDecision'], 'Create new enquiry'), 'create', if(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), if(or(empty(body('Chosen')), empty(outputs('Row')?['CEType'])), 'ask', coalesce(outputs('Rules')?['person']?[coalesce(outputs('Row')?['CEType'], 'other')], 'ask')), outputs('Automatic_rule')?['action']))))",
+                                            "reason": "@if(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), if(and(empty(body('Chosen')), not(not(empty(body('Already_applied'))))), 'Choose the Enquiry first, then pick the Decision again.', if(and(empty(outputs('Row')?['CEType']), not(not(empty(body('Already_applied'))))), 'Choose the Email type first, then pick the Decision again.', 'Decided by a person.')), if(not(empty(outputs('Row')?['CEDecision'])), 'Decided by a person.', if(not(empty(body('Already_applied'))), '', outputs('Automatic_rule')?['reason'])))"
                                           }
                                         },
                                         "Old": {
@@ -996,43 +1040,50 @@
                                               "column": "CEEventType",
                                               "name": "event type",
                                               "new": "@if(contains(outputs('Event_types'), if(equals(body('Answer')?['fields']?['eventType']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventType']?['value'], '')), '')), if(equals(body('Answer')?['fields']?['eventType']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventType']?['value'], '')), ''), '')",
-                                              "old": "@coalesce(outputs('Old')?['CEEventType'], '')"
+                                              "old": "@coalesce(outputs('Old')?['CEEventType'], '')",
+                                              "save": "@if(contains(outputs('Event_types'), if(equals(body('Answer')?['fields']?['eventType']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventType']?['value'], '')), '')), if(equals(body('Answer')?['fields']?['eventType']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventType']?['value'], '')), ''), '')"
                                             },
                                             {
                                               "column": "CEEventDate",
                                               "name": "date",
                                               "new": "@take(if(equals(body('Answer')?['fields']?['eventDate']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventDate']?['value'], '')), ''), 10)",
-                                              "old": "@if(empty(outputs('Old')?['CEEventDate']), '', formatDateTime(addHours(outputs('Old')?['CEEventDate'], 12), 'yyyy-MM-dd'))"
+                                              "old": "@if(empty(outputs('Old')?['CEEventDate']), '', formatDateTime(addHours(outputs('Old')?['CEEventDate'], 12), 'yyyy-MM-dd'))",
+                                              "save": "@take(if(equals(body('Answer')?['fields']?['eventDate']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['eventDate']?['value'], '')), ''), 10)"
                                             },
                                             {
                                               "column": "CEGuests",
                                               "name": "guests",
                                               "new": "@if(isInt(if(equals(body('Answer')?['fields']?['guests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['guests']?['value'], '')), '')), string(int(if(equals(body('Answer')?['fields']?['guests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['guests']?['value'], '')), ''))), '')",
-                                              "old": "@if(equals(outputs('Old')?['CEGuests'], null), '', formatNumber(outputs('Old')?['CEGuests'], '0', 'en-US'))"
+                                              "old": "@if(equals(outputs('Old')?['CEGuests'], null), '', formatNumber(outputs('Old')?['CEGuests'], '0', 'en-US'))",
+                                              "save": "@if(isInt(if(equals(body('Answer')?['fields']?['guests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['guests']?['value'], '')), '')), string(int(if(equals(body('Answer')?['fields']?['guests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['guests']?['value'], '')), ''))), '')"
                                             },
                                             {
                                               "column": "CELocation",
                                               "name": "location",
                                               "new": "@take(if(equals(body('Answer')?['fields']?['location']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['location']?['value'], '')), ''), 255)",
-                                              "old": "@coalesce(outputs('Old')?['CELocation'], '')"
+                                              "old": "@coalesce(outputs('Old')?['CELocation'], '')",
+                                              "save": "@take(if(equals(body('Answer')?['fields']?['location']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['location']?['value'], '')), ''), 255)"
                                             },
                                             {
                                               "column": "CEBudget",
                                               "name": "budget",
                                               "new": "@take(if(equals(body('Answer')?['fields']?['budget']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['budget']?['value'], '')), ''), 255)",
-                                              "old": "@coalesce(outputs('Old')?['CEBudget'], '')"
+                                              "old": "@coalesce(outputs('Old')?['CEBudget'], '')",
+                                              "save": "@take(if(equals(body('Answer')?['fields']?['budget']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['budget']?['value'], '')), ''), 255)"
                                             },
                                             {
                                               "column": "CEPhone",
                                               "name": "",
                                               "new": "@take(if(equals(body('Answer')?['fields']?['phone']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['phone']?['value'], '')), ''), 255)",
-                                              "old": "@coalesce(outputs('Old')?['CEPhone'], '')"
+                                              "old": "@coalesce(outputs('Old')?['CEPhone'], '')",
+                                              "save": "@take(if(equals(body('Answer')?['fields']?['phone']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['phone']?['value'], '')), ''), 255)"
                                             },
                                             {
                                               "column": "CERequests",
                                               "name": "",
                                               "new": "@take(if(equals(body('Answer')?['fields']?['specialRequests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['specialRequests']?['value'], '')), ''), 2000)",
-                                              "old": "@coalesce(outputs('Old')?['CERequests'], '')"
+                                              "old": "@coalesce(outputs('Old')?['CERequests'], '')",
+                                              "save": "@if(or(empty(coalesce(outputs('Old')?['CERequests'], '')), empty(take(if(equals(body('Answer')?['fields']?['specialRequests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['specialRequests']?['value'], '')), ''), 2000))), take(if(equals(body('Answer')?['fields']?['specialRequests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['specialRequests']?['value'], '')), ''), 2000), if(contains(toLower(coalesce(outputs('Old')?['CERequests'], '')), toLower(take(if(equals(body('Answer')?['fields']?['specialRequests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['specialRequests']?['value'], '')), ''), 2000))), coalesce(outputs('Old')?['CERequests'], ''), take(concat(coalesce(outputs('Old')?['CERequests'], ''), '; ', take(if(equals(body('Answer')?['fields']?['specialRequests']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['specialRequests']?['value'], '')), ''), 2000)), 2000)))"
                                             }
                                           ]
                                         },
@@ -1092,8 +1143,8 @@
                                           },
                                           "type": "Compose",
                                           "inputs": {
-                                            "action": "@if(and(equals(outputs('Rule')?['action'], 'fill'), not(empty(body('Different_details')))), 'person', outputs('Rule')?['action'])",
-                                            "reason": "@if(and(equals(outputs('Rule')?['action'], 'fill'), not(empty(body('Different_details')))), 'New details differ from the record.', outputs('Rule')?['reason'])"
+                                            "action": "@if(and(not(not(empty(outputs('Row')?['CEDecision']))), equals(outputs('Rule')?['action'], 'fill'), not(empty(body('Different_details')))), 'person', outputs('Rule')?['action'])",
+                                            "reason": "@if(and(not(not(empty(outputs('Row')?['CEDecision']))), equals(outputs('Rule')?['action'], 'fill'), not(empty(body('Different_details')))), 'New details differ from the record.', outputs('Rule')?['reason'])"
                                           }
                                         },
                                         "Changes_the_enquiry": {
@@ -1103,7 +1154,7 @@
                                             ]
                                           },
                                           "type": "Compose",
-                                          "inputs": "@contains(createArray('create', 'fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action'])"
+                                          "inputs": "@contains(createArray('create', 'fill', 'propose', 'confirm', 'close', 'touch'), outputs('Decide')?['action'])"
                                         },
                                         "Others_waiting": {
                                           "runAfter": {
@@ -1143,8 +1194,8 @@
                                           },
                                           "type": "Select",
                                           "inputs": {
-                                            "from": "@if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Decide')?['action'], 'fill')), body('New_details'), json('[]'))",
-                                            "select": "@concat('\"', item()?['column'], '\":', if(equals(item()?['column'], 'CEGuests'), item()?['new'], substring(string(createArray(item()?['new'])), 1, sub(length(string(createArray(item()?['new']))), 2))))"
+                                            "from": "@if(and(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), contains(createArray('fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action'])), union(body('New_details'), body('Different_details')), if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Decide')?['action'], 'fill')), body('New_details'), json('[]')))",
+                                            "select": "@concat('\"', item()?['column'], '\":', if(equals(item()?['column'], 'CEGuests'), item()?['save'], substring(string(createArray(item()?['save'])), 1, sub(length(string(createArray(item()?['save']))), 2))))"
                                           }
                                         },
                                         "All_columns": {
@@ -1156,22 +1207,23 @@
                                           "type": "Compose",
                                           "inputs": [
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CEStage\":', substring(string(createArray('New')), 1, sub(length(string(createArray('New'))), 2))), '')",
-                                            "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CECustomer\":', substring(string(createArray(if(empty(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), '')), outputs('Address'), take(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), ''), 255)))), 1, sub(length(string(createArray(if(empty(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), '')), outputs('Address'), take(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), ''), 255))))), 2))), '')",
+                                            "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CECustomer\":', substring(string(createArray(if(empty(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), '')), if(empty(outputs('Address')), '(unknown customer)', outputs('Address')), take(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), ''), 255)))), 1, sub(length(string(createArray(if(empty(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), '')), if(empty(outputs('Address')), '(unknown customer)', outputs('Address')), take(if(equals(body('Answer')?['fields']?['customer']?['state'], 'found'), trim(coalesce(body('Answer')?['fields']?['customer']?['value'], '')), ''), 255))))), 2))), '')",
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CEEmail\":', substring(string(createArray(outputs('Address'))), 1, sub(length(string(createArray(outputs('Address')))), 2))), '')",
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CELanguage\":', substring(string(createArray(if(contains(createArray('English', 'Spanish'), body('Answer')?['language']), body('Answer')?['language'], 'Other'))), 1, sub(length(string(createArray(if(contains(createArray('English', 'Spanish'), body('Answer')?['language']), body('Answer')?['language'], 'Other')))), 2))), '')",
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CEReceived\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CESource\":', substring(string(createArray(outputs('Row')?['CEMessageId'])), 1, sub(length(string(createArray(outputs('Row')?['CEMessageId']))), 2))), '')",
-                                            "@if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Decide')?['action'], 'fill')), concat('\"CEMissing\":', substring(string(createArray(join(body('Missing_names'), ', '))), 1, sub(length(string(createArray(join(body('Missing_names'), ', ')))), 2))), '')",
+                                            "@if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Decide')?['action'], 'fill'), and(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), contains(createArray('fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action']))), concat('\"CEMissing\":', substring(string(createArray(join(union(body('Missing_names'), if(empty(if(equals(outputs('Decide')?['action'], 'create'), outputs('Address'), outputs('Old')?['CEEmail'])), createArray('customer email'), json('[]'))), ', '))), 1, sub(length(string(createArray(join(union(body('Missing_names'), if(empty(if(equals(outputs('Decide')?['action'], 'create'), outputs('Address'), outputs('Old')?['CEEmail'])), createArray('customer email'), json('[]'))), ', ')))), 2))), '')",
                                             "@if(and(equals(outputs('Decide')?['action'], 'propose'), equals(outputs('Old')?['CEStage'], 'New')), concat('\"CEStage\":', substring(string(createArray('Proposal sent')), 1, sub(length(string(createArray('Proposal sent'))), 2))), '')",
                                             "@if(and(equals(outputs('Decide')?['action'], 'propose'), or(empty(outputs('Old')?['CEProposalSent']), greater(ticks(outputs('Row')?['CEReceived']), ticks(coalesce(outputs('Old')?['CEProposalSent'], '1900-01-01T00:00:00Z'))))), concat('\"CEProposalSent\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
-                                            "@if(equals(outputs('Decide')?['action'], 'confirm'), concat('\"CEStage\":', substring(string(createArray('Confirmed')), 1, sub(length(string(createArray('Confirmed'))), 2))), '')",
-                                            "@if(equals(outputs('Decide')?['action'], 'confirm'), concat('\"CEConfirmed\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
+                                            "@if(and(equals(outputs('Decide')?['action'], 'confirm'), not(equals(outputs('Old')?['CEStage'], 'Confirmed'))), concat('\"CEStage\":', substring(string(createArray('Confirmed')), 1, sub(length(string(createArray('Confirmed'))), 2))), '')",
+                                            "@if(and(equals(outputs('Decide')?['action'], 'confirm'), not(equals(outputs('Old')?['CEStage'], 'Confirmed'))), concat('\"CEConfirmed\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
+                                            "@if(equals(outputs('Decide')?['action'], 'close'), concat('\"CEStage\":', substring(string(createArray('Closed')), 1, sub(length(string(createArray('Closed'))), 2))), '')",
                                             "@if(and(outputs('Changes_the_enquiry'), or(empty(outputs('Old')?['CELastEmail']), greater(ticks(outputs('Row')?['CEReceived']), ticks(coalesce(outputs('Old')?['CELastEmail'], '1900-01-01T00:00:00Z'))))), concat('\"CELastEmail\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
                                             "@if(and(outputs('Changes_the_enquiry'), or(empty(outputs('Old')?['CELastEmail']), greater(ticks(outputs('Row')?['CEReceived']), ticks(coalesce(outputs('Old')?['CELastEmail'], '1900-01-01T00:00:00Z'))))), concat('\"CELastFrom\":', substring(string(createArray(if(equals(outputs('Row')?['CEDirection'], 'In'), 'Customer', 'Us'))), 1, sub(length(string(createArray(if(equals(outputs('Row')?['CEDirection'], 'In'), 'Customer', 'Us')))), 2))), '')",
                                             "@if(outputs('Changes_the_enquiry'), concat('\"CEApplied\":', substring(string(createArray(concat(coalesce(outputs('Old')?['CEApplied'], ''), outputs('Row')?['CEMessageId'], decodeUriComponent('%0A')))), 1, sub(length(string(createArray(concat(coalesce(outputs('Old')?['CEApplied'], ''), outputs('Row')?['CEMessageId'], decodeUriComponent('%0A'))))), 2))), '')",
                                             "@if(and(not(empty(body('Already_applied'))), empty(outputs('Old')?['Title'])), concat('\"Title\":', substring(string(createArray(concat('ENQ-', formatNumber(outputs('Old')?['Id'], '0000', 'en-US')))), 1, sub(length(string(createArray(concat('ENQ-', formatNumber(outputs('Old')?['Id'], '0000', 'en-US'))))), 2))), '')",
-                                            "@if(and(and(contains(createArray('one', 'several'), outputs('Match')), not(equals(outputs('Decide')?['action'], 'create'))), or(not(equals(coalesce(outputs('Old')?['CECheck'], false), or(equals(outputs('Decide')?['action'], 'person'), not(empty(body('Others_waiting')?['value']))))), not(equals(coalesce(outputs('Old')?['CEReason'], ''), if(equals(outputs('Decide')?['action'], 'person'), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], ''))))))), concat('\"CECheck\":', if(or(equals(outputs('Decide')?['action'], 'person'), not(empty(body('Others_waiting')?['value']))), 'true', 'false')), '')",
-                                            "@if(and(and(contains(createArray('one', 'several'), outputs('Match')), not(equals(outputs('Decide')?['action'], 'create'))), or(not(equals(coalesce(outputs('Old')?['CECheck'], false), or(equals(outputs('Decide')?['action'], 'person'), not(empty(body('Others_waiting')?['value']))))), not(equals(coalesce(outputs('Old')?['CEReason'], ''), if(equals(outputs('Decide')?['action'], 'person'), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], ''))))))), concat('\"CEReason\":', substring(string(createArray(if(equals(outputs('Decide')?['action'], 'person'), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], ''))))), 1, sub(length(string(createArray(if(equals(outputs('Decide')?['action'], 'person'), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], '')))))), 2))), '')"
+                                            "@if(and(and(contains(createArray('one', 'several'), outputs('Match')), not(equals(outputs('Decide')?['action'], 'create'))), or(not(equals(coalesce(outputs('Old')?['CECheck'], false), or(contains(createArray('person', 'ask'), outputs('Decide')?['action']), not(empty(body('Others_waiting')?['value']))))), not(equals(coalesce(outputs('Old')?['CEReason'], ''), if(contains(createArray('person', 'ask'), outputs('Decide')?['action']), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], ''))))))), concat('\"CECheck\":', if(or(contains(createArray('person', 'ask'), outputs('Decide')?['action']), not(empty(body('Others_waiting')?['value']))), 'true', 'false')), '')",
+                                            "@if(and(and(contains(createArray('one', 'several'), outputs('Match')), not(equals(outputs('Decide')?['action'], 'create'))), or(not(equals(coalesce(outputs('Old')?['CECheck'], false), or(contains(createArray('person', 'ask'), outputs('Decide')?['action']), not(empty(body('Others_waiting')?['value']))))), not(equals(coalesce(outputs('Old')?['CEReason'], ''), if(contains(createArray('person', 'ask'), outputs('Decide')?['action']), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], ''))))))), concat('\"CEReason\":', substring(string(createArray(if(contains(createArray('person', 'ask'), outputs('Decide')?['action']), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], ''))))), 1, sub(length(string(createArray(if(contains(createArray('person', 'ask'), outputs('Decide')?['action']), outputs('Decide')?['reason'], if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], '')))))), 2))), '')"
                                           ]
                                         },
                                         "Other_columns": {
@@ -1347,8 +1399,9 @@
                                           },
                                           "type": "Compose",
                                           "inputs": {
-                                            "CEStatus": "@if(equals(outputs('Decide')?['action'], 'person'), 'Needs checking', if(equals(outputs('Decide')?['action'], 'ignore'), 'Ignored', 'Done'))",
-                                            "CEType": "@body('Answer')?['emailType']",
+                                            "CEStatus": "@if(contains(createArray('person', 'ask'), outputs('Decide')?['action']), 'Needs checking', if(equals(outputs('Decide')?['action'], 'ignore'), 'Ignored', 'Done'))",
+                                            "CEType": "@if(not(empty(outputs('Row')?['CEDecision'])), outputs('Row')?['CEType'], body('Answer')?['emailType'])",
+                                            "CEDecision": "@if(equals(outputs('Decide')?['action'], 'ask'), null, outputs('Row')?['CEDecision'])",
                                             "CEAnswer": "@string(body('Answer'))",
                                             "CEMatchedBy": "@if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Old')?['CESource'], outputs('Row')?['CEMessageId'])), 'New enquiry', if(empty(outputs('Matched_by')), null, outputs('Matched_by')))",
                                             "CEEnquiryId": "@if(equals(outputs('Decide')?['action'], 'create'), body('Create_enquiry')?['Id'], outputs('Old')?['Id'])",
@@ -1385,6 +1438,137 @@
                                               "type": "fixed",
                                               "count": 2,
                                               "interval": "PT5S"
+                                            }
+                                          }
+                                        },
+                                        "Waiting_emails": {
+                                          "runAfter": {
+                                            "Save_row": [
+                                              "Succeeded"
+                                            ]
+                                          },
+                                          "type": "OpenApiConnection",
+                                          "inputs": {
+                                            "host": {
+                                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                                              "connectionName": "shared_sharepointonline",
+                                              "operationId": "HttpRequest"
+                                            },
+                                            "parameters": {
+                                              "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                                              "parameters/method": "GET",
+                                              "parameters/uri": "_api/web/lists/getbytitle('Email log')/items?$select=CEEnquiryId,CENote&$orderby=CEReceived desc&$top=500&$filter=CEStatus eq 'Needs checking'",
+                                              "parameters/headers": {
+                                                "Accept": "application/json;odata=minimalmetadata",
+                                                "Content-Type": "application/json;odata=nometadata"
+                                              }
+                                            },
+                                            "authentication": "@parameters('$authentication')",
+                                            "retryPolicy": {
+                                              "type": "fixed",
+                                              "count": 2,
+                                              "interval": "PT5S"
+                                            }
+                                          }
+                                        },
+                                        "Marked_enquiries": {
+                                          "runAfter": {
+                                            "Waiting_emails": [
+                                              "Succeeded"
+                                            ]
+                                          },
+                                          "type": "OpenApiConnection",
+                                          "inputs": {
+                                            "host": {
+                                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                                              "connectionName": "shared_sharepointonline",
+                                              "operationId": "HttpRequest"
+                                            },
+                                            "parameters": {
+                                              "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                                              "parameters/method": "GET",
+                                              "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items?$select=Id,CEReason&$top=500&$filter=CECheck eq 1",
+                                              "parameters/headers": {
+                                                "Accept": "application/json;odata=minimalmetadata",
+                                                "Content-Type": "application/json;odata=nometadata"
+                                              }
+                                            },
+                                            "authentication": "@parameters('$authentication')",
+                                            "retryPolicy": {
+                                              "type": "fixed",
+                                              "count": 2,
+                                              "interval": "PT5S"
+                                            }
+                                          }
+                                        },
+                                        "Every_marked_enquiry": {
+                                          "runAfter": {
+                                            "Marked_enquiries": [
+                                              "Succeeded"
+                                            ]
+                                          },
+                                          "type": "Foreach",
+                                          "foreach": "@body('Marked_enquiries')?['value']",
+                                          "actions": {
+                                            "Its_waiting_emails": {
+                                              "runAfter": {},
+                                              "type": "Query",
+                                              "inputs": {
+                                                "from": "@body('Waiting_emails')?['value']",
+                                                "where": "@equals(item()?['CEEnquiryId'], items('Every_marked_enquiry')?['Id'])"
+                                              }
+                                            },
+                                            "Mark_is_out_of_date": {
+                                              "runAfter": {
+                                                "Its_waiting_emails": [
+                                                  "Succeeded"
+                                                ]
+                                              },
+                                              "type": "If",
+                                              "expression": {
+                                                "and": [
+                                                  {
+                                                    "equals": [
+                                                      "@or(empty(body('Its_waiting_emails')), not(equals(coalesce(first(body('Its_waiting_emails'))?['CENote'], ''), coalesce(items('Every_marked_enquiry')?['CEReason'], ''))))",
+                                                      true
+                                                    ]
+                                                  }
+                                                ]
+                                              },
+                                              "actions": {
+                                                "Correct_the_mark": {
+                                                  "runAfter": {},
+                                                  "type": "OpenApiConnection",
+                                                  "inputs": {
+                                                    "host": {
+                                                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                                                      "connectionName": "shared_sharepointonline",
+                                                      "operationId": "HttpRequest"
+                                                    },
+                                                    "parameters": {
+                                                      "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                                                      "parameters/method": "POST",
+                                                      "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items(@{items('Every_marked_enquiry')?['Id']})",
+                                                      "parameters/headers": {
+                                                        "Accept": "application/json;odata=minimalmetadata",
+                                                        "Content-Type": "application/json;odata=nometadata",
+                                                        "X-HTTP-Method": "MERGE",
+                                                        "IF-MATCH": "*"
+                                                      },
+                                                      "parameters/body": "@concat('{\"CECheck\":', if(empty(body('Its_waiting_emails')), 'false', 'true'), ',\"CEReason\":', substring(string(createArray(coalesce(first(body('Its_waiting_emails'))?['CENote'], ''))), 1, sub(length(string(createArray(coalesce(first(body('Its_waiting_emails'))?['CENote'], '')))), 2)), '}')"
+                                                    },
+                                                    "authentication": "@parameters('$authentication')",
+                                                    "retryPolicy": {
+                                                      "type": "fixed",
+                                                      "count": 2,
+                                                      "interval": "PT5S"
+                                                    }
+                                                  }
+                                                }
+                                              },
+                                              "else": {
+                                                "actions": {}
+                                              }
                                             }
                                           }
                                         }

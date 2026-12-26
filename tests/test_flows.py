@@ -144,7 +144,9 @@ def test_applied_id_is_saved_with_the_change():
     changes = [a for a in actions.values() if operation(a) == "HttpRequest" and "'Enquiries'" in a["inputs"]["parameters"]["parameters/uri"]
                and a["inputs"]["parameters"]["parameters/method"] == "POST"]
     bodies = [a["inputs"]["parameters"]["parameters/body"] for a in changes]
-    assert len(bodies) == 3 and sum("Columns_to_save" in b for b in bodies) == 2  # create, update; the third only sets the reference
+    others = [b for b in bodies if "Columns_to_save" not in b]
+    assert len(bodies) - len(others) == 2  # create and update
+    assert sorted(set(re.findall(r'"(CE\w+|Title)', " ".join(others)))) == ["CECheck", "CEReason", "Title"]  # the rest only sets the reference and the mark
     assert any("CEApplied" in c for c in actions["All_columns"]["inputs"])
 
 
@@ -155,7 +157,7 @@ def test_an_enquiry_changed_by_a_person_in_between_is_not_overwritten():
 
 def test_automatic_replies_never_reach_the_prompt():
     step = process_actions()["Automatic_reply"]
-    assert "Read_email" in step["else"]["actions"] and "Read_email" not in json.dumps(step["actions"])
+    assert "Read_email" in dict(walk(step["else"]["actions"])) and "Read_email" not in json.dumps(step["actions"])
 
 
 def test_groups_are_not_nested_too_deep():
@@ -170,4 +172,40 @@ def test_details_in_an_email_of_type_other_are_not_lost():
     for field in ("eventType", "eventDate", "guests", "location", "budget", "specialRequests"):
         assert f"['{field}']" in step
     assert "'details'" in step and "['phone']" not in step
-    assert "outputs('Kind_for_the_rule')" in json.dumps(process_actions()["Rule"]["inputs"])
+    assert "outputs('Kind_for_the_rule')" in json.dumps(process_actions()["Automatic_rule"]["inputs"])
+
+
+# ---------------------------------------------------------------- a person decides
+def test_decision_path_does_not_run_the_prompt():
+    actions = process_actions()
+    step = actions["Answer_is_saved_already"]
+    assert "Read_email" in step["else"]["actions"] and not step["actions"]
+    condition = json.dumps(step["expression"])
+    assert "['CEDecision']" in condition and "['CEAnswer']" in condition
+    assert "outputs('Row')?['CEAnswer']" in actions["Answer"]["inputs"]["content"]
+
+
+def test_apply_without_enquiry_stays_waiting():
+    actions = process_actions()
+    rule = json.dumps(actions["Rule"]["inputs"])
+    assert "empty(body('Chosen'))" in rule and "'ask'" in rule
+    result = actions["Row_result"]["inputs"]
+    assert "'ask'" in result["CEStatus"] and "'Needs checking'" in result["CEStatus"]
+    assert "'ask'" in result["CEDecision"] and "null" in result["CEDecision"]  # the Decision is cleared, so it can be picked again
+
+
+def test_the_loop_takes_decided_rows():
+    uri = process_actions()["Next_row"]["inputs"]["parameters"]["parameters/uri"]
+    assert "(CEStatus eq 'Needs checking' and CEDecision ne null)" in uri
+
+
+def test_special_requests_are_added_not_replaced():
+    details = {d["column"]: d for d in process_actions()["Details"]["inputs"]}
+    assert "concat(" in details["CERequests"]["save"] and "?['CERequests']" in details["CERequests"]["save"]
+    assert details["CEGuests"]["save"] == details["CEGuests"]["new"]
+
+
+def test_marks_without_a_waiting_email_are_removed():
+    actions = process_actions()
+    assert "CECheck eq 1" in actions["Marked_enquiries"]["inputs"]["parameters"]["parameters/uri"]
+    assert actions["Every_marked_enquiry"]["type"] == "Foreach"

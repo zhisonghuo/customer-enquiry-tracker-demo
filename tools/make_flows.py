@@ -137,14 +137,15 @@ DETAILS = {  # column -> field in the AI's answer, name in "Missing details" (em
 }
 FIELDS = ("customer", "phone", "eventType", "eventDate", "guests", "location", "specialRequests", "budget", "customerEmail")
 TYPES = ("enquiry", "details", "proposal", "confirmation", "decline", "other")
-UPDATES = ("fill", "propose", "confirm", "touch")
+UPDATES = ("fill", "propose", "confirm", "close", "touch")
+APPLY, CREATE, IGNORE = "Apply to the chosen enquiry", "Create new enquiry", "Ignore"  # the choices in the Decision column
 ANSWER_SCHEMA = {
     "type": "object", "required": ["emailType", "clear", "evidence", "asksForChanges", "language", "fields"],
     "properties": {"emailType": {"type": "string", "enum": list(TYPES)}, "clear": {"type": "boolean"}, "evidence": {"type": "string"},
                    "asksForChanges": {"type": "boolean"}, "language": {"type": "string"},
                    "fields": {"type": "object", "required": list(FIELDS), "properties": {
                        name: {"type": "object", "required": ["value", "state"], "properties": {"value": {"type": "string"}, "state": {"type": "string"}}} for name in FIELDS}}}}
-LOG_COLUMNS = "Id,Title,CEMessageId,CEDirection,CEFrom,CETo,CEReceived,CEText,CEConversation,CEStatus,CEAttempts"
+LOG_COLUMNS = "Id,Title,CEMessageId,CEDirection,CEFrom,CETo,CEReceived,CEText,CEConversation,CEStatus,CEAttempts,CEType,CEAnswer,CEEnquiryId,CEDecision"
 ENQUIRY_COLUMNS = "Id,Title,CEEmail,CEStage,CELastEmail,CEProposalSent,CECheck,CEReason,CESource,CEApplied," + ",".join(DETAILS)
 
 
@@ -176,6 +177,13 @@ def process() -> dict:
     later = f"or(empty({old('CELastEmail')}), greater(ticks({row('CEReceived')}), ticks(coalesce({old('CELastEmail')}, '1900-01-01T00:00:00Z'))))"
     applied_before = "not(empty(body('Already_applied')))"
 
+    decided = f"not(empty({row('CEDecision')}))"
+    chose = lambda decision: f"equals({row('CEDecision')}, '{decision}')"  # noqa: E731
+    saved_answer = f"and({decided}, not(empty({row('CEAnswer')})))"
+    from_staff = f"and({incoming}, contains({out('Staff')}, toLower({row('CEFrom')})))"
+    by_person = f"and({chose(APPLY)}, contains(createArray('fill', 'propose', 'confirm', 'touch'), {action}))"
+    waits = f"contains(createArray('person', 'ask'), {action})"
+
     def found(field: str) -> str:
         return f"if(equals({said('fields', field, 'state')}, 'found'), trim(coalesce({said('fields', field, 'value')}, '')), '')"
 
@@ -193,28 +201,41 @@ def process() -> dict:
             return f"if(equals({old(column)}, null), '', formatNumber({old(column)}, '0', 'en-US'))"
         return f"coalesce({old(column)}, '')"
 
-    kind = (f"if(and({incoming}, contains({out('Staff')}, toLower({row('CEFrom')}))), 'staff', if(not({said('clear')}), 'unclear', "
+    customer_email = f"toLower({found('customerEmail')})"
+
+    def save_value(column: str, field: str) -> str:
+        new = new_value(column, field)
+        if column != "CERequests":
+            return new
+        was = old_value(column)  # requests are added to the old ones: an allergy must never disappear
+        return f"if(or(empty({was}), empty({new})), {new}, if(contains(toLower({was}), toLower({new})), {was}, take(concat({was}, '; ', {new}), 2000)))"
+
+    kind = (f"if({from_staff}, 'staff', if(not({said('clear')}), 'unclear', "
             f"if(not({incoming}), if(equals({said('emailType')}, 'proposal'), 'us_proposal', 'us_other'), if(equals({said('emailType')}, 'proposal'), 'unclear', "
             f"if(and(equals({said('emailType')}, 'confirmation'), {said('asksForChanges')}), 'confirmation_changes', {said('emailType')})))))")
     other_customer = f"and(equals({out('Matched_by')}, 'Reference'), not(equals({out('Kind')}, 'staff')), not(equals(toLower(coalesce({out('Enquiry', 'CEEmail')}, '')), {out('Address')})))"
     has_details = "or(" + ", ".join(f"not(empty({new_value(column, field)}))" for column, (field, _) in DETAILS.items() if column != "CEPhone") + ")"  # a phone number is often just the signature
     rule = f"{out('Rules', 'automatic')}?[concat({out('Kind_for_the_rule')}, '|', {out('Match')}, if(equals({out('Match')}, 'one'), concat('|', {out('Enquiry', 'CEStage')}), ''))]"
-    waiting = f"or(equals({action}, 'person'), not(empty(body('Others_waiting')?['value'])))"
-    waiting_reason = f"if(equals({action}, 'person'), {out('Decide', 'reason')}, if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], '')))"
+    waiting = f"or({waits}, not(empty(body('Others_waiting')?['value'])))"
+    waiting_reason = f"if({waits}, {out('Decide', 'reason')}, if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], '')))"
     marked = f"and(contains(createArray('one', 'several'), {out('Match')}), not({is_new}))"
+
+    confirms = f"and(equals({action}, 'confirm'), not(equals({old('CEStage')}, 'Confirmed')))"  # the first confirmation date stays
+    missing = f"join(union(body('Missing_names'), if(empty(if({is_new}, {out('Address')}, {old('CEEmail')})), createArray('customer email'), json('[]'))), ', ')"
 
     columns = [  # one JSON "column":value per entry; empty entries are dropped
         f"if({is_new}, {pair('CEStage', as_json(chr(39) + 'New' + chr(39)))}, '')",
-        f"if({is_new}, {pair('CECustomer', as_json(f'''if(empty({found('customer')}), {out('Address')}, take({found('customer')}, 255))'''))}, '')",
+        f"if({is_new}, {pair('CECustomer', as_json(f'''if(empty({found('customer')}), if(empty({out('Address')}), '(unknown customer)', {out('Address')}), take({found('customer')}, 255))'''))}, '')",
         f"if({is_new}, {pair('CEEmail', as_json(out('Address')))}, '')",
         f"if({is_new}, {pair('CELanguage', as_json(f'''if(contains(createArray('English', 'Spanish'), {said('language')}), {said('language')}, 'Other')'''))}, '')",
         f"if({is_new}, {pair('CEReceived', as_json(row('CEReceived')))}, '')",
         f"if({is_new}, {pair('CESource', as_json(row('CEMessageId')))}, '')",
-        f"if(or({is_new}, equals({action}, 'fill')), {pair('CEMissing', as_json('join(body(' + chr(39) + 'Missing_names' + chr(39) + '), ' + chr(39) + ', ' + chr(39) + ')'))}, '')",
+        f"if(or({is_new}, equals({action}, 'fill'), {by_person}), {pair('CEMissing', as_json(missing))}, '')",
         f"if(and(equals({action}, 'propose'), equals({old('CEStage')}, 'New')), {pair('CEStage', as_json(chr(39) + 'Proposal sent' + chr(39)))}, '')",
         f"if(and(equals({action}, 'propose'), or(empty({old('CEProposalSent')}), greater(ticks({row('CEReceived')}), ticks(coalesce({old('CEProposalSent')}, '1900-01-01T00:00:00Z'))))), {pair('CEProposalSent', as_json(row('CEReceived')))}, '')",
-        f"if(equals({action}, 'confirm'), {pair('CEStage', as_json(chr(39) + 'Confirmed' + chr(39)))}, '')",
-        f"if(equals({action}, 'confirm'), {pair('CEConfirmed', as_json(row('CEReceived')))}, '')",
+        f"if({confirms}, {pair('CEStage', as_json(chr(39) + 'Confirmed' + chr(39)))}, '')",
+        f"if({confirms}, {pair('CEConfirmed', as_json(row('CEReceived')))}, '')",
+        f"if(equals({action}, 'close'), {pair('CEStage', as_json(chr(39) + 'Closed' + chr(39)))}, '')",
         f"if(and({out('Changes_the_enquiry')}, {later}), {pair('CELastEmail', as_json(row('CEReceived')))}, '')",
         f"if(and({out('Changes_the_enquiry')}, {later}), {pair('CELastFrom', as_json(f'''if({incoming}, 'Customer', 'Us')'''))}, '')",
         f"if({out('Changes_the_enquiry')}, {pair('CEApplied', as_json(f'''concat(coalesce({old('CEApplied')}, ''), {row('CEMessageId')}, decodeUriComponent('%0A'))'''))}, '')",
@@ -227,14 +248,15 @@ def process() -> dict:
         return rest("PATCH", f"{items('Email log')}(@{{{row('Id')}}})", "@string(outputs('Row_result'))" if not values else json.dumps(values, ensure_ascii=False))
 
     read = {
-        "Read_email": connector(DATAVERSE, "aibuilderpredict_customprompt", {
+        "Answer_is_saved_already": {**condition(saved_answer, {}, {"Read_email": {"runAfter": {}, **connector(DATAVERSE, "aibuilderpredict_customprompt", {
             "recordId": "{{prompt:CE Read email}}", "item/requestv2/direction": "@" + row("CEDirection"), "item/requestv2/subject": "@coalesce(" + row("Title") + ", '')",
             "item/requestv2/text": "@coalesce(" + row("CEText") + ", '')", "item/requestv2/received": f"@formatDateTime({row('CEReceived')}, 'yyyy-MM-dd')",
-            "item/requestv2/eventTypes": f"@join({out('Event_types')}, ', ')"}, limit={"timeout": "PT2M"}),
+            "item/requestv2/eventTypes": f"@join({out('Event_types')}, ', ')"}, limit={"timeout": "PT2M"})}}),
+                                    "description": "After a decision by a person, the saved answer is used. The AI doesn't read the email again."},
         "Answer": {"type": "ParseJson", "description": "An answer in another form fails here and counts as a failed attempt.",
-                   "inputs": {"content": "@" + out("Read_email", "body", "responsev2", "predictionOutput", "text"), "schema": ANSWER_SCHEMA}},
+                   "inputs": {"content": f"@if({saved_answer}, {row('CEAnswer')}, {out('Read_email', 'body', 'responsev2', 'predictionOutput', 'text')})", "schema": ANSWER_SCHEMA}},
         "Recipients": query(f"split(replace(toLower(coalesce({row('CETo')}, '')), ' ', ''), ';')", f"and(not(empty(item())), not(contains({out('Staff')}, item())))"),
-        "Address": compose(f"@if({incoming}, toLower({row('CEFrom')}), coalesce(first(body('Recipients')), ''))"),
+        "Address": compose(f"@if({from_staff}, if(and(contains({customer_email}, '@'), not(contains({out('Staff')}, {customer_email}))), take({customer_email}, 255), ''), if({incoming}, toLower({row('CEFrom')}), coalesce(first(body('Recipients')), '')))"),
         "Kind": compose("@" + kind),
         "Newest_words": compose(f"@toUpper(concat({row('Title')}, ' ', first(split(first(split(coalesce({row('CEText')}, ''), concat(decodeUriComponent('%0A'), 'From: '))), '-----'))))"),
         "After_ENQ": compose(f"@split(concat({out('Newest_words')}, 'ENQ-'), 'ENQ-')[1]"),
@@ -243,32 +265,38 @@ def process() -> dict:
         "Same_conversation": rest("GET", f"{items('Email log')}?$select=CEEnquiryId&$top=100&$filter=CEConversation eq '{quoted('if(empty(' + row('CEConversation') + '), ' + chr(39) + '(none)' + chr(39) + ', ' + row('CEConversation') + ')')}' and CEStatus eq 'Done' and CEEnquiryId ne null and Id ne @{{{row('Id')}}}"),
         "Conversation_IDs": select("body('Same_conversation')?['value']", "@item()?['CEEnquiryId']"),
         "ID_filter": select("union(body('Conversation_IDs'), body('Conversation_IDs'))", "@concat(' or Id eq ', string(item()))"),
-        "Possible_enquiries": rest("GET", f"{items('Enquiries')}?$select={ENQUIRY_COLUMNS}&$orderby=Id desc&$top=200&$filter=CESource eq '{quoted(row('CEMessageId'))}' or Title eq '@{{{out('Reference')}}}' or CEEmail eq '{quoted('if(empty(' + out('Address') + '), ' + chr(39) + '(none)' + chr(39) + ', ' + out('Address') + ')')}'@{{join(body('ID_filter'), '')}}"),
+        "Possible_enquiries": rest("GET", f"{items('Enquiries')}?$select={ENQUIRY_COLUMNS}&$orderby=Id desc&$top=200&$filter=CESource eq '{quoted(row('CEMessageId'))}' or Title eq '@{{{out('Reference')}}}' or CEEmail eq '{quoted('if(empty(' + out('Address') + '), ' + chr(39) + '(none)' + chr(39) + ', ' + out('Address') + ')')}'@{{join(body('ID_filter'), '')}} or Id eq @{{coalesce({row('CEEnquiryId')}, 0)}}"),
         "Already_applied": query("body('Possible_enquiries')?['value']", f"or(equals(item()?['CESource'], {row('CEMessageId')}), contains(coalesce(item()?['CEApplied'], ''), {row('CEMessageId')}))"),
         "By_thread": query("body('Possible_enquiries')?['value']", "contains(body('Conversation_IDs'), item()?['Id'])"),
         "By_reference": query("body('Possible_enquiries')?['value']", f"equals(item()?['Title'], {out('Reference')})"),
         "By_address": query("body('Possible_enquiries')?['value']", f"and(not(empty({out('Address')})), equals(toLower(coalesce(item()?['CEEmail'], '')), {out('Address')}))"),
-        "Matched_by": compose("@if(not(empty(body('By_thread'))), 'Thread', if(not(empty(body('By_reference'))), 'Reference', if(not(empty(body('By_address'))), 'Address', '')))"),
-        "Found": compose(f"@if(equals({out('Matched_by')}, 'Thread'), body('By_thread'), if(equals({out('Matched_by')}, 'Reference'), body('By_reference'), body('By_address')))"),
+        "Chosen": query("body('Possible_enquiries')?['value']", f"equals(item()?['Id'], {row('CEEnquiryId')})"),
+        "Matched_by": compose(f"@if(or({chose(APPLY)}, {chose(IGNORE)}), 'Person', if(not(empty(body('By_thread'))), 'Thread', if(not(empty(body('By_reference'))), 'Reference', if(not(empty(body('By_address'))), 'Address', ''))))"),
+        "Found": compose(f"@if(equals({out('Matched_by')}, 'Person'), body('Chosen'), if(equals({out('Matched_by')}, 'Thread'), body('By_thread'), if(equals({out('Matched_by')}, 'Reference'), body('By_reference'), body('By_address'))))"),
         "Open": query(out("Found"), "not(equals(item()?['CEStage'], 'Closed'))"),
-        "Match": compose(f"@if(equals(length(body('Open')), 1), 'one', if(greater(length(body('Open')), 1), 'several', if(empty({out('Found')}), 'none', 'closed')))"),
+        "Match": compose(f"@if(or(equals(length(body('Open')), 1), and(equals({out('Matched_by')}, 'Person'), not(empty({out('Found')})))), 'one', if(greater(length(body('Open')), 1), 'several', if(empty({out('Found')}), 'none', 'closed')))"),
         "Enquiry": compose(f"@if({applied_before}, first(body('Already_applied')), if(not(empty(body('Open'))), first(body('Open')), if(empty({out('Found')}), json('{{}}'), first({out('Found')}))))"),
         "Kind_for_the_rule": {**compose(f"@if(and(equals({out('Kind')}, 'other'), contains(createArray('one', 'none'), {out('Match')}), {has_details}), 'details', {out('Kind')})"),
                               "description": "A short email such as 'our budget is 2,500 euros' looks like 'other' to the AI. If it holds event details, it counts as new details, so nothing gets lost."},
-        "Rule": compose({"action": f"@if({applied_before}, 'already', if({other_customer}, 'person', coalesce({rule}?['action'], 'person')))",
-                         "reason": f"@if({applied_before}, '', if({other_customer}, 'The reference in this email belongs to an enquiry of another customer.', coalesce({rule}?['reason'], 'There is no rule for this email.')))"}),
+        "Automatic_rule": compose({"action": f"@if({other_customer}, 'person', coalesce({rule}?['action'], 'person'))",
+                                   "reason": f"@if({other_customer}, 'The reference in this email belongs to an enquiry of another customer.', coalesce({rule}?['reason'], 'There is no rule for this email.'))"}),
+        "Rule": compose({
+            "action": f"@if({chose(IGNORE)}, 'ignore', if({applied_before}, 'already', if({chose(CREATE)}, 'create', if({chose(APPLY)}, "
+                      f"if(or(empty(body('Chosen')), empty({row('CEType')})), 'ask', coalesce({out('Rules', 'person')}?[coalesce({row('CEType')}, 'other')], 'ask')), {out('Automatic_rule', 'action')}))))",
+            "reason": f"@if({chose(APPLY)}, if(and(empty(body('Chosen')), not({applied_before})), 'Choose the Enquiry first, then pick the Decision again.', if(and(empty({row('CEType')}), not({applied_before})), "
+                      f"'Choose the Email type first, then pick the Decision again.', 'Decided by a person.')), if({decided}, 'Decided by a person.', if({applied_before}, '', {out('Automatic_rule', 'reason')})))"}),
         "Old": compose(f"@if(equals({out('Rule', 'action')}, 'create'), json('{{}}'), {out('Enquiry')})"),
-        "Details": compose([{"column": column, "name": name, "new": "@" + new_value(column, field), "old": "@" + old_value(column)} for column, (field, name) in DETAILS.items()]),
+        "Details": compose([{"column": column, "name": name, "new": "@" + new_value(column, field), "old": "@" + old_value(column), "save": "@" + save_value(column, field)} for column, (field, name) in DETAILS.items()]),
         "New_details": query(out("Details"), "and(not(empty(item()?['new'])), empty(item()?['old']))"),
         "Different_details": query(out("Details"), "and(not(empty(item()?['new'])), not(empty(item()?['old'])), not(equals(toLower(item()?['new']), toLower(item()?['old']))))"),
         "Still_missing": query(out("Details"), "and(not(empty(item()?['name'])), empty(item()?['new']), empty(item()?['old']))"),
         "Missing_names": select("body('Still_missing')", "@item()?['name']"),
-        "Decide": compose({"action": f"@if(and(equals({out('Rule', 'action')}, 'fill'), not(empty(body('Different_details')))), 'person', {out('Rule', 'action')})",
-                           "reason": f"@if(and(equals({out('Rule', 'action')}, 'fill'), not(empty(body('Different_details')))), 'New details differ from the record.', {out('Rule', 'reason')})"}),
+        "Decide": compose({"action": f"@if(and(not({decided}), equals({out('Rule', 'action')}, 'fill'), not(empty(body('Different_details')))), 'person', {out('Rule', 'action')})",
+                           "reason": f"@if(and(not({decided}), equals({out('Rule', 'action')}, 'fill'), not(empty(body('Different_details')))), 'New details differ from the record.', {out('Rule', 'reason')})"}),
         "Changes_the_enquiry": compose(f"@contains(createArray('create', {', '.join(repr(a) for a in UPDATES)}), {action})"),
         "Others_waiting": rest("GET", f"{items('Email log')}?$select=CENote&$orderby=CEReceived desc&$top=1&$filter=CEStatus eq 'Needs checking' and CEEnquiryId eq @{{coalesce({old('Id')}, 0)}} and Id ne @{{{row('Id')}}}"),
-        "Detail_columns": select(f"if(or({is_new}, equals({action}, 'fill')), body('New_details'), json('[]'))",
-                                 f"@concat('\"', item()?['column'], '\":', if(equals(item()?['column'], 'CEGuests'), item()?['new'], {as_json(chr(105) + 'tem()?[' + chr(39) + 'new' + chr(39) + ']')}))"),
+        "Detail_columns": select(f"if({by_person}, union(body('New_details'), body('Different_details')), if(or({is_new}, equals({action}, 'fill')), body('New_details'), json('[]')))",
+                                 f"@concat('\"', item()?['column'], '\":', if(equals(item()?['column'], 'CEGuests'), item()?['save'], {as_json(chr(105) + 'tem()?[' + chr(39) + 'save' + chr(39) + ']')}))"),
         "All_columns": compose(["@" + c for c in columns]),
         "Other_columns": query(out("All_columns"), "not(empty(item()))"),
         "Columns_to_save": compose("@union(body('Detail_columns'), body('Other_columns'))"),
@@ -282,17 +310,26 @@ def process() -> dict:
                 "Update": {"case": "update", "actions": chain({
                     "Update_enquiry": rest("PATCH", f"{items('Enquiries')}(@{{{old('Id')}}})", f"@concat('{{', join({out('Columns_to_save')}, ','), '}}')", etag=f"@{{{old('odata.etag')}}}")})}}},
         "Row_result": compose({
-            "CEStatus": f"@if(equals({action}, 'person'), 'Needs checking', if(equals({action}, 'ignore'), 'Ignored', 'Done'))",
-            "CEType": "@" + said("emailType"), "CEAnswer": f"@string(body('Answer'))",
+            "CEStatus": f"@if({waits}, 'Needs checking', if(equals({action}, 'ignore'), 'Ignored', 'Done'))",
+            "CEType": f"@if({decided}, {row('CEType')}, {said('emailType')})", "CEDecision": f"@if(equals({action}, 'ask'), null, {row('CEDecision')})", "CEAnswer": f"@string(body('Answer'))",
             "CEMatchedBy": f"@if(or({is_new}, equals({old('CESource')}, {row('CEMessageId')})), 'New enquiry', if(empty({out('Matched_by')}), null, {out('Matched_by')}))",
             "CEEnquiryId": f"@if({is_new}, body('Create_enquiry')?['Id'], {old('Id')})",
             "CENote": f"@{out('Decide', 'reason')}"}),
         "Save_row": save_row(),
+        "Waiting_emails": rest("GET", f"{items('Email log')}?$select=CEEnquiryId,CENote&$orderby=CEReceived desc&$top=500&$filter=CEStatus eq 'Needs checking'"),
+        "Marked_enquiries": rest("GET", f"{items('Enquiries')}?$select=Id,CEReason&$top=500&$filter=CECheck eq 1"),
+        "Every_marked_enquiry": {  # a decision can move an email away from an enquiry: that one loses its mark, or shows the next reason
+            "type": "Foreach", "foreach": "@body('Marked_enquiries')?['value']", "actions": chain({
+                "Its_waiting_emails": query("body('Waiting_emails')?['value']", "equals(item()?['CEEnquiryId'], items('Every_marked_enquiry')?['Id'])"),
+                "Mark_is_out_of_date": condition(
+                    "or(empty(body('Its_waiting_emails')), not(equals(coalesce(first(body('Its_waiting_emails'))?['CENote'], ''), coalesce(items('Every_marked_enquiry')?['CEReason'], ''))))",
+                    {"Correct_the_mark": {"runAfter": {}, **rest("PATCH", f"{items('Enquiries')}(@{{items('Every_marked_enquiry')?['Id']}})",
+                        f"@concat('{{\"CECheck\":', if(empty(body('Its_waiting_emails')), 'false', 'true'), ',\"CEReason\":', {as_json('coalesce(first(body(' + chr(39) + 'Its_waiting_emails' + chr(39) + '))?[' + chr(39) + 'CENote' + chr(39) + '], ' + chr(39) * 2 + ')')}, '}}')")}})})},
     }
     handle = {
         "Mark_as_processing": rest("PATCH", f"{items('Email log')}(@{{{row('Id')}}})", f"{{\"CEStatus\":\"Processing\",\"CEAttempts\":@{{{out('Attempt')}}}}}"),
         "Subject_to_ignore": query(f"split(coalesce({out('Settings', 'Subjects to ignore')}, ''), ';')", f"and(not(empty(trim(item()))), startsWith(toLower({row('Title')}), toLower(trim(item()))))"),
-        "Automatic_reply": condition(f"and({incoming}, not(empty(body('Subject_to_ignore'))))",
+        "Automatic_reply": condition(f"and({incoming}, not({decided}), not(empty(body('Subject_to_ignore'))))",
                                      {"Save_as_ignored": {"runAfter": {}, **save_row(CEStatus="Ignored", CENote="Automatic reply. Not read by the AI.")}}, chain(read)),
     }
     one_row = {
@@ -304,7 +341,7 @@ def process() -> dict:
             "Handle_the_email": {"type": "Scope", "runAfter": {}, "actions": chain(handle)},
             "Wait_before_the_next_attempt": {"type": "Wait", "runAfter": {"Handle_the_email": FAILED}, "inputs": {"interval": {"count": 10, "unit": "Second"}}}}),
     }
-    waiting_rows = "CEStatus eq 'New' or CEStatus eq 'Processing'"
+    waiting_rows = "CEStatus eq 'New' or CEStatus eq 'Processing' or (CEStatus eq 'Needs checking' and CEDecision ne null)"
     actions = chain({
         "Finished": {"type": "InitializeVariable", "inputs": {"variables": [{"name": "Finished", "type": "boolean", "value": False}]}},
         "Rules": compose("{{rules}}"),

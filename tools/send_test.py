@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from tools.dataverse import Dataverse  # noqa: E402
 from tools.flowrun import TemporaryFlow, connector  # noqa: E402
 
-SENDERS = {"emma": "CUSTOMER_EMMA", "oakline": "CUSTOMER_OAKLINE", "lucia": "CUSTOMER_LUCIA", "team": "MAILBOX"}
+SENDERS = {"emma": "CUSTOMER_EMMA", "oakline": "CUSTOMER_OAKLINE", "lucia": "CUSTOMER_LUCIA", "team": "MAILBOX", "colleague": "OWNER_UPN"}
 OWN = (*SENDERS.values(), "TEAM_MEMBER_UPN", "TEAM_LEAD_UPN", "OWNER_UPN")
 MANUAL = {"manual": {"type": "Request", "kind": "Button", "inputs": {"schema": {"type": "object", "properties": {}, "required": []}}}}
 OUTLOOK = "shared_office365"
