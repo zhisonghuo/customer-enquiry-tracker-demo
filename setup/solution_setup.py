@@ -18,6 +18,7 @@ CONNECTIONS = {  # name in the solution -> label, connector, key in the private 
     "zhisong_cesharepoint": ("Customer enquiries - SharePoint", "shared_sharepointonline", "CONN_SHAREPOINT"),
     "zhisong_ceteams": ("Customer enquiries - Teams", "shared_teams", "CONN_TEAMS"),
     "zhisong_ceoutlook": ("Customer enquiries - Outlook", "shared_office365", "CONN_OFFICE365"),
+    "zhisong_ceconversion": ("Customer enquiries - Content Conversion", "shared_conversionservice", "CONN_CONVERSION"),
     "zhisong_cedataverse": ("Customer enquiries - Dataverse", "shared_commondataserviceforapps", "CONN_DATAVERSE"),
 }
 SETTINGS = {  # name in the solution -> label, description, key in the private .env

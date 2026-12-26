@@ -11,7 +11,8 @@ from tools.dataverse import Dataverse, azure_token
 
 API = "/providers/Microsoft.PowerApps/apis/"
 REFERENCES = {"shared_office365": "zhisong_ceoutlook", "shared_sharepointonline": "zhisong_cesharepoint",
-              "shared_teams": "zhisong_ceteams", "shared_commondataserviceforapps": "zhisong_cedataverse"}
+              "shared_teams": "zhisong_ceteams", "shared_commondataserviceforapps": "zhisong_cedataverse",
+              "shared_conversionservice": "zhisong_ceconversion"}
 END_STATES = ("Succeeded", "Failed", "Cancelled", "TimedOut")
 
 
@@ -21,8 +22,16 @@ def connector(api: str, operation: str, parameters: dict, after: dict | None = N
         "parameters": parameters, "authentication": "@parameters('$authentication')"}, **extra}
 
 
+def every_action(actions: dict):
+    """All actions, also those inside groups, loops and conditions."""
+    for action in actions.values():
+        yield action
+        for branch in (action, action.get("else", {}), action.get("default", {}), *action.get("cases", {}).values()):
+            yield from every_action(branch.get("actions", {}))
+
+
 def definition(trigger: dict, actions: dict) -> str:
-    used = {a["inputs"]["host"]["connectionName"] for a in actions.values() if a["type"].startswith("OpenApiConnection")}
+    used = {a["inputs"]["host"]["connectionName"] for a in every_action(actions) if a["type"].startswith("OpenApiConnection")}
     return json.dumps({"schemaVersion": "1.0.0.0", "properties": {
         "connectionReferences": {api: {"runtimeSource": "embedded", "connection": {"connectionReferenceLogicalName": REFERENCES[api]}, "api": {"name": api}} for api in sorted(used)},
         "definition": {"$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#", "contentVersion": "1.0.0.0",

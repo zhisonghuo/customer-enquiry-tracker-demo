@@ -1,0 +1,229 @@
+{
+  "name": "Enquiry - Email received",
+  "description": "Adds every email that arrives in the enquiries mailbox to the Email log. Nothing else.",
+  "flow": {
+    "schemaVersion": "1.0.0.0",
+    "properties": {
+      "connectionReferences": {
+        "shared_office365": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_ceoutlook"
+          },
+          "api": {
+            "name": "shared_office365"
+          }
+        },
+        "shared_sharepointonline": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_cesharepoint"
+          },
+          "api": {
+            "name": "shared_sharepointonline"
+          }
+        },
+        "shared_teams": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_ceteams"
+          },
+          "api": {
+            "name": "shared_teams"
+          }
+        },
+        "shared_conversionservice": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_ceconversion"
+          },
+          "api": {
+            "name": "shared_conversionservice"
+          }
+        }
+      },
+      "definition": {
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "parameters": {
+          "$authentication": {
+            "defaultValue": {},
+            "type": "SecureObject"
+          },
+          "$connections": {
+            "defaultValue": {},
+            "type": "Object"
+          },
+          "Customer enquiries - site address (zhisong_CESiteUrl)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CESiteUrl",
+              "description": "The SharePoint site with the lists."
+            }
+          },
+          "Customer enquiries - mailbox (zhisong_CEMailbox)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CEMailbox",
+              "description": "The shared mailbox that receives the enquiries."
+            }
+          },
+          "Customer enquiries - team ID (zhisong_CETeamId)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CETeamId",
+              "description": "The team that gets the reminder and the alerts."
+            }
+          },
+          "Customer enquiries - channel ID (zhisong_CEChannelId)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CEChannelId",
+              "description": "The channel for the reminder and the alerts."
+            }
+          }
+        },
+        "triggers": {
+          "When_an_email_arrives": {
+            "type": "OpenApiConnection",
+            "inputs": {
+              "host": {
+                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                "connectionName": "shared_office365",
+                "operationId": "SharedMailboxOnNewEmailV2"
+              },
+              "parameters": {
+                "mailboxAddress": "@parameters('Customer enquiries - mailbox (zhisong_CEMailbox)')",
+                "folderId": "Inbox",
+                "includeAttachments": false,
+                "hasAttachments": false
+              },
+              "authentication": "@parameters('$authentication')"
+            },
+            "recurrence": {
+              "frequency": "Minute",
+              "interval": 1
+            },
+            "splitOn": "@triggerOutputs()?['body/value']"
+          }
+        },
+        "actions": {
+          "Log_the_email": {
+            "type": "Scope",
+            "runAfter": {},
+            "actions": {
+              "Email_as_text": {
+                "type": "OpenApiConnection",
+                "runAfter": {},
+                "inputs": {
+                  "host": {
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_conversionservice",
+                    "connectionName": "shared_conversionservice",
+                    "operationId": "HtmlToText"
+                  },
+                  "parameters": {
+                    "Content": "@concat('<div>', coalesce(triggerOutputs()?['body/body'], ''), '</div>')"
+                  },
+                  "authentication": "@parameters('$authentication')"
+                }
+              },
+              "Add_to_the_log": {
+                "type": "OpenApiConnection",
+                "runAfter": {
+                  "Email_as_text": [
+                    "Succeeded"
+                  ]
+                },
+                "inputs": {
+                  "host": {
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                    "connectionName": "shared_sharepointonline",
+                    "operationId": "PostItem"
+                  },
+                  "parameters": {
+                    "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                    "table": "Email log",
+                    "item/Title": "@if(empty(trim(coalesce(triggerOutputs()?['body/subject'], ''))), '(no subject)', take(triggerOutputs()?['body/subject'], 255))",
+                    "item/CEMessageId": "@take(triggerOutputs()?['body/internetMessageId'], 255)",
+                    "item/CEDirection/Value": "In",
+                    "item/CEFrom": "@take(coalesce(triggerOutputs()?['body/from'], ''), 255)",
+                    "item/CETo": "@concat(coalesce(triggerOutputs()?['body/toRecipients'], ''), if(empty(triggerOutputs()?['body/ccRecipients']), '', concat('; ', triggerOutputs()?['body/ccRecipients'])))",
+                    "item/CEReceived": "@triggerOutputs()?['body/receivedDateTime']",
+                    "item/CEAttachment": "@coalesce(triggerOutputs()?['body/hasAttachments'], false)",
+                    "item/CEText": "@take(trim(string(outputs('Email_as_text')?['body'])), 20000)",
+                    "item/CEConversation": "@take(coalesce(triggerOutputs()?['body/conversationId'], ''), 255)",
+                    "item/CEStatus/Value": "New",
+                    "item/CEAttempts": 0
+                  },
+                  "authentication": "@parameters('$authentication')"
+                }
+              }
+            }
+          },
+          "Already_in_the_log": {
+            "type": "If",
+            "runAfter": {
+              "Log_the_email": [
+                "Failed",
+                "TimedOut"
+              ]
+            },
+            "description": "The list refuses a second row with the same message ID. That is not a problem: the email is logged once.",
+            "expression": {
+              "and": [
+                {
+                  "contains": [
+                    "@string(outputs('Add_to_the_log'))",
+                    "duplicate values were found"
+                  ]
+                }
+              ]
+            },
+            "actions": {},
+            "else": {
+              "actions": {
+                "Tell_the_team": {
+                  "type": "OpenApiConnection",
+                  "runAfter": {},
+                  "inputs": {
+                    "host": {
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                      "connectionName": "shared_teams",
+                      "operationId": "PostMessageToConversation"
+                    },
+                    "parameters": {
+                      "poster": "Flow bot",
+                      "location": "Channel",
+                      "body/recipient/groupId": "@parameters('Customer enquiries - team ID (zhisong_CETeamId)')",
+                      "body/recipient/channelId": "@parameters('Customer enquiries - channel ID (zhisong_CEChannelId)')",
+                      "body/messageBody": "@concat('<p><b>An email could not be logged.</b><br>Subject: ', replace(replace(if(empty(trim(coalesce(triggerOutputs()?['body/subject'], ''))), '(no subject)', take(triggerOutputs()?['body/subject'], 255)), '&', '&amp;'), '<', '&lt;'), '<br><a href=\"https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name'], '\">Open the flow run</a></p>')"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Stop_as_failed": {
+                  "type": "Terminate",
+                  "runAfter": {
+                    "Tell_the_team": [
+                      "Succeeded",
+                      "Failed",
+                      "TimedOut",
+                      "Skipped"
+                    ]
+                  },
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "code": "EmailNotLogged",
+                      "message": "The email could not be added to the log."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
