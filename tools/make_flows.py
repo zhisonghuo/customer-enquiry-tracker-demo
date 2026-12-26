@@ -97,27 +97,36 @@ def flow(name: str, description: str, trigger: dict, actions: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 1 and 2: add each email to the log
-def capture(name: str, description: str, folder: str, direction: str) -> dict:
-    def mail(field: str) -> str:
-        return f"triggerOutputs()?['body/{field}']"
-    subject = f"if(empty(trim(coalesce({mail('subject')}, ''))), '(no subject)', take({mail('subject')}, 255))"
-    trigger = connector(OUTLOOK, "SharedMailboxOnNewEmailV2", {"mailboxAddress": "@" + BOX, "folderId": folder, "includeAttachments": False, "hasAttachments": False},
-                        recurrence={"frequency": "Minute", "interval": 1}, splitOn="@triggerOutputs()?['body/value']")
-    log = {
-        "Email_as_text": connector(CONVERSION, "HtmlToText", {"Content": f"@concat('<div>', coalesce({mail('body')}, ''), '</div>')"}),
-        "Add_to_the_log": connector(SHAREPOINT, "PostItem", {
+def subject_of(mail) -> str:
+    return f"if(empty(trim(coalesce({mail('subject')}, ''))), '(no subject)', take({mail('subject')}, 255))"
+
+
+def log_row(mail, direction: str, text_step: str) -> dict:
+    """The two steps that add one email to the log. `mail` gives the expression for a field of the email."""
+    return {
+        text_step: connector(CONVERSION, "HtmlToText", {"Content": f"@concat('<div>', coalesce({mail('body')}, ''), '</div>')"}),
+        "Add_to_the_log" if text_step == "Email_as_text" else f"Add_{direction}": connector(SHAREPOINT, "PostItem", {
             "dataset": "@" + SITE, "table": "Email log",
-            "item/Title": "@" + subject,
+            "item/Title": "@" + subject_of(mail),
             "item/CEMessageId": f"@take({mail('internetMessageId')}, 255)",
             "item/CEDirection/Value": direction,
             "item/CEFrom": f"@take(coalesce({mail('from')}, ''), 255)",
             "item/CETo": f"@concat(coalesce({mail('toRecipients')}, ''), if(empty({mail('ccRecipients')}), '', concat('; ', {mail('ccRecipients')})))",
             "item/CEReceived": "@" + mail("receivedDateTime"),
             "item/CEAttachment": f"@coalesce({mail('hasAttachments')}, false)",
-            "item/CEText": "@take(trim(string(outputs('Email_as_text')?['body'])), 20000)",
+            "item/CEText": f"@take(trim(string(outputs('{text_step}')?['body'])), 20000)",
             "item/CEConversation": f"@take(coalesce({mail('conversationId')}, ''), 255)",
             "item/CEStatus/Value": "New", "item/CEAttempts": 0}),
     }
+
+
+def capture(name: str, description: str, folder: str, direction: str) -> dict:
+    def mail(field: str) -> str:
+        return f"triggerOutputs()?['body/{field}']"
+    subject = subject_of(mail)
+    trigger = connector(OUTLOOK, "SharedMailboxOnNewEmailV2", {"mailboxAddress": "@" + BOX, "folderId": folder, "includeAttachments": False, "hasAttachments": False},
+                        recurrence={"frequency": "Minute", "interval": 1}, splitOn="@triggerOutputs()?['body/value']")
+    log = log_row(mail, direction, "Email_as_text")
     return flow(name, description, {"When_an_email_arrives": trigger}, {
         "Log_the_email": {"type": "Scope", "runAfter": {}, "actions": chain(log)},
         "Already_in_the_log": {
@@ -372,10 +381,68 @@ def process() -> dict:
                 {"When_a_log_row_is_new_or_decided": trigger}, actions)
 
 
+# ---------------------------------------------------------------- 4: once a day
+def weekdays_until(moment: str) -> str:
+    """How many days from Monday to Friday there have been up to and including this date. 1 January 0001 was a Monday."""
+    days = f"div(ticks({moment}), 864000000000)"
+    return f"add(mul(div({days}, 7), 5), min(add(mod({days}, 7), 1), 5))"
+
+
+def daily_check() -> dict:
+    local = lambda moment: f"convertFromUtc({moment}, '{{{{TIME_ZONE}}}}')"  # noqa: E731
+    catch_up = {
+        "First_log_row": rest("GET", f"{items('Email log')}?$select=CEReceived&$orderby=CEReceived&$top=1"),
+        "Look_back_to": compose("@if(greater(ticks(coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow())), ticks(addDays(utcNow(), -3))), "
+                                "coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow()), addDays(utcNow(), -3))"),
+        "Logged_emails": rest("GET", f"{items('Email log')}?$select=CEMessageId&$top=5000&$filter=CEReceived ge datetime'@{{formatDateTime(addHours(outputs('Look_back_to'), -1), 'yyyy-MM-ddTHH:mm:ssZ')}}'"),
+        "Logged_IDs": select("body('Logged_emails')?['value']", "@item()?['CEMessageId']"),
+    }
+    for folder, direction in (("Inbox", "In"), ("SentItems", "Out")):
+        loop = f"Every_missing_{direction}"
+        catch_up |= {
+            f"Emails_{direction}": connector(OUTLOOK, "GetEmailsV3", {
+                "mailboxAddress": "@" + BOX, "folderPath": folder, "fetchOnlyUnread": False, "includeAttachments": False, "top": 500,
+                "searchQuery": "received>=@{formatDateTime(addDays(outputs('Look_back_to'), -1), 'yyyy-MM-dd')}"}),
+            f"Missing_{direction}": query(f"body('Emails_{direction}')?['value']",  # the last 15 minutes still belong to the capture flows
+                "and(not(contains(body('Logged_IDs'), take(item()?['internetMessageId'], 255))), greaterOrEquals(ticks(item()?['receivedDateTime']), ticks(outputs('Look_back_to'))), "
+                "less(ticks(item()?['receivedDateTime']), ticks(addMinutes(utcNow(), -15))))"),
+            loop: {"type": "Foreach", "foreach": f"@body('Missing_{direction}')", "runtimeConfiguration": {"concurrency": {"repetitions": 1}},
+                   "actions": chain(log_row(lambda field, loop=loop: f"items('{loop}')?['{field}']", direction, f"Text_{direction}"))},
+        }
+    days = f"sub({weekdays_until(local('utcNow()'))}, {weekdays_until(local('item()?[' + chr(39) + 'CEReceived' + chr(39) + ']'))})"
+    link = f"concat('<a href=\"', {SITE}, '/Lists/Enquiries/DispForm.aspx?ID=', string(item()?['Id']), '\">', item()?['Title'], '</a>')"
+    event = "concat(coalesce(item()?['CEEventType'], 'Event'), if(empty(item()?['CEEventDate']), '', concat(' on ', formatDateTime(addHours(item()?['CEEventDate'], 12), 'd MMMM yyyy', 'en-US'))))"
+    waiting = "length(body('Emails_to_check')?['value'])"
+    late = "length(body('Late_enquiries'))"
+    reminder = {
+        "Reminder_setting": rest("GET", f"{items('Settings')}?$select=CEValue&$top=1&$filter=Title eq 'Reminder after working days'"),
+        "Limit": compose("@int(trim(coalesce(first(body('Reminder_setting')?['value'])?['CEValue'], '1')))"),
+        "Open_enquiries": rest("GET", f"{items('Enquiries')}?$select=Id,Title,CECustomer,CEEventType,CEEventDate,CEReceived&$orderby=CEReceived&$top=500&$filter=CEStage eq 'New' and CELastFrom eq 'Customer'"),
+        "Late_enquiries": query("body('Open_enquiries')?['value']", f"and(not(empty(item()?['CEReceived'])), greaterOrEquals({days}, outputs('Limit')))"),
+        "Lines": select("body('Late_enquiries')", f"@concat('<li>', {link}, ': ', {escaped('coalesce(item()?[' + chr(39) + 'CECustomer' + chr(39) + '], ' + chr(39) * 2 + ')')}, ', ', {event}, ', waiting ', string({days}), if(equals({days}, 1), ' working day', ' working days'), '</li>')"),
+        "Emails_to_check": rest("GET", f"{items('Email log')}?$select=Id&$top=500&$filter=CEStatus eq 'Needs checking'"),
+        "Something_to_report": condition(f"or(greater({late}, 0), greater({waiting}, 0))", {"Send_the_reminder": {"runAfter": {}, **connector(TEAMS, "PostMessageToConversation", {
+            "poster": "Flow bot", "location": "Channel", "body/recipient/groupId": "@" + TEAM, "body/recipient/channelId": "@" + CHANNEL,
+            "body/messageBody": f"@concat(if(greater({late}, 0), concat('<p><b>Customers waiting for our proposal: ', string({late}), '</b></p><ul>', join(body('Lines'), ''), '</ul>'), ''), "
+                                f"if(greater({waiting}, 0), concat('<p><b>Emails to check: ', string({waiting}), '</b> <a href=\"', {SITE}, '/Lists/EmailLog/Needs%20checking.aspx\">Open the list</a></p>'), ''))"})}}),
+    }
+    trigger = {"Every_working_day": {"type": "Recurrence", "recurrence": {
+        "frequency": "Week", "interval": 1, "timeZone": "{{TIME_ZONE}}",
+        "schedule": {"weekDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], "hours": ["9"], "minutes": [0]}}}}
+    return flow("Enquiry - Daily check", "Monday to Friday at 9:00: adds emails missing from the log, and reminds the team of customers who are waiting for a proposal.", trigger, {
+        "Work": {"type": "Scope", "runAfter": {}, "description": "The two parts don't depend on each other: if one fails, the other still does its work.", "actions": {
+            "Catch_up": {"type": "Scope", "runAfter": {}, "actions": chain(catch_up)},
+            "Reminder": {"type": "Scope", "runAfter": {}, "actions": chain(reminder)}}},
+        "When_the_flow_fails": {"type": "Scope", "runAfter": {"Work": FAILED}, "actions": chain({
+            "Tell_the_team": alert("The daily check did not finish.", "'The reminder or the search for missing emails failed.'", f"concat({RUN_LINK})", "Open the flow run"),
+            "Stop_as_failed": stop("DailyCheckFailed", "The daily check did not finish.")})}})
+
+
 FLOWS = {
     "email-received": lambda: capture("Enquiry - Email received", "Adds every email that arrives in the enquiries mailbox to the Email log. Nothing else.", "Inbox", "In"),
     "email-sent": lambda: capture("Enquiry - Email sent", "Adds every email the team sends from the enquiries mailbox to the Email log. Nothing else.", "SentItems", "Out"),
     "process-email-log": process,
+    "daily-check": daily_check,
 }
 
 

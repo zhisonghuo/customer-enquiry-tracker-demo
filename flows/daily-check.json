@@ -1,0 +1,617 @@
+{
+  "name": "Enquiry - Daily check",
+  "description": "Monday to Friday at 9:00: adds emails missing from the log, and reminds the team of customers who are waiting for a proposal.",
+  "flow": {
+    "schemaVersion": "1.0.0.0",
+    "properties": {
+      "connectionReferences": {
+        "shared_office365": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_ceoutlook"
+          },
+          "api": {
+            "name": "shared_office365"
+          }
+        },
+        "shared_sharepointonline": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_cesharepoint"
+          },
+          "api": {
+            "name": "shared_sharepointonline"
+          }
+        },
+        "shared_teams": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_ceteams"
+          },
+          "api": {
+            "name": "shared_teams"
+          }
+        },
+        "shared_conversionservice": {
+          "runtimeSource": "embedded",
+          "connection": {
+            "connectionReferenceLogicalName": "zhisong_ceconversion"
+          },
+          "api": {
+            "name": "shared_conversionservice"
+          }
+        }
+      },
+      "definition": {
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "parameters": {
+          "$authentication": {
+            "defaultValue": {},
+            "type": "SecureObject"
+          },
+          "$connections": {
+            "defaultValue": {},
+            "type": "Object"
+          },
+          "Customer enquiries - site address (zhisong_CESiteUrl)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CESiteUrl",
+              "description": "The SharePoint site with the lists."
+            }
+          },
+          "Customer enquiries - mailbox (zhisong_CEMailbox)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CEMailbox",
+              "description": "The shared mailbox that receives the enquiries."
+            }
+          },
+          "Customer enquiries - team ID (zhisong_CETeamId)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CETeamId",
+              "description": "The team that gets the reminder and the alerts."
+            }
+          },
+          "Customer enquiries - channel ID (zhisong_CEChannelId)": {
+            "type": "String",
+            "metadata": {
+              "schemaName": "zhisong_CEChannelId",
+              "description": "The channel for the reminder and the alerts."
+            }
+          }
+        },
+        "triggers": {
+          "Every_working_day": {
+            "type": "Recurrence",
+            "recurrence": {
+              "frequency": "Week",
+              "interval": 1,
+              "timeZone": "{{TIME_ZONE}}",
+              "schedule": {
+                "weekDays": [
+                  "Monday",
+                  "Tuesday",
+                  "Wednesday",
+                  "Thursday",
+                  "Friday"
+                ],
+                "hours": [
+                  "9"
+                ],
+                "minutes": [
+                  0
+                ]
+              }
+            }
+          }
+        },
+        "actions": {
+          "Work": {
+            "type": "Scope",
+            "runAfter": {},
+            "description": "The two parts don't depend on each other: if one fails, the other still does its work.",
+            "actions": {
+              "Catch_up": {
+                "type": "Scope",
+                "runAfter": {},
+                "actions": {
+                  "First_log_row": {
+                    "runAfter": {},
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                        "parameters/method": "GET",
+                        "parameters/uri": "_api/web/lists/getbytitle('Email log')/items?$select=CEReceived&$orderby=CEReceived&$top=1",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=minimalmetadata",
+                          "Content-Type": "application/json;odata=nometadata"
+                        }
+                      },
+                      "authentication": "@parameters('$authentication')",
+                      "retryPolicy": {
+                        "type": "fixed",
+                        "count": 2,
+                        "interval": "PT5S"
+                      }
+                    }
+                  },
+                  "Look_back_to": {
+                    "runAfter": {
+                      "First_log_row": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Compose",
+                    "inputs": "@if(greater(ticks(coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow())), ticks(addDays(utcNow(), -3))), coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow()), addDays(utcNow(), -3))"
+                  },
+                  "Logged_emails": {
+                    "runAfter": {
+                      "Look_back_to": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                        "parameters/method": "GET",
+                        "parameters/uri": "_api/web/lists/getbytitle('Email log')/items?$select=CEMessageId&$top=5000&$filter=CEReceived ge datetime'@{formatDateTime(addHours(outputs('Look_back_to'), -1), 'yyyy-MM-ddTHH:mm:ssZ')}'",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=minimalmetadata",
+                          "Content-Type": "application/json;odata=nometadata"
+                        }
+                      },
+                      "authentication": "@parameters('$authentication')",
+                      "retryPolicy": {
+                        "type": "fixed",
+                        "count": 2,
+                        "interval": "PT5S"
+                      }
+                    }
+                  },
+                  "Logged_IDs": {
+                    "runAfter": {
+                      "Logged_emails": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Select",
+                    "inputs": {
+                      "from": "@body('Logged_emails')?['value']",
+                      "select": "@item()?['CEMessageId']"
+                    }
+                  },
+                  "Emails_In": {
+                    "runAfter": {
+                      "Logged_IDs": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                        "connectionName": "shared_office365",
+                        "operationId": "GetEmailsV3"
+                      },
+                      "parameters": {
+                        "mailboxAddress": "@parameters('Customer enquiries - mailbox (zhisong_CEMailbox)')",
+                        "folderPath": "Inbox",
+                        "fetchOnlyUnread": false,
+                        "includeAttachments": false,
+                        "top": 500,
+                        "searchQuery": "received>=@{formatDateTime(addDays(outputs('Look_back_to'), -1), 'yyyy-MM-dd')}"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    }
+                  },
+                  "Missing_In": {
+                    "runAfter": {
+                      "Emails_In": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Query",
+                    "inputs": {
+                      "from": "@body('Emails_In')?['value']",
+                      "where": "@and(not(contains(body('Logged_IDs'), take(item()?['internetMessageId'], 255))), greaterOrEquals(ticks(item()?['receivedDateTime']), ticks(outputs('Look_back_to'))), less(ticks(item()?['receivedDateTime']), ticks(addMinutes(utcNow(), -15))))"
+                    }
+                  },
+                  "Every_missing_In": {
+                    "runAfter": {
+                      "Missing_In": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Foreach",
+                    "foreach": "@body('Missing_In')",
+                    "runtimeConfiguration": {
+                      "concurrency": {
+                        "repetitions": 1
+                      }
+                    },
+                    "actions": {
+                      "Text_In": {
+                        "runAfter": {},
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_conversionservice",
+                            "connectionName": "shared_conversionservice",
+                            "operationId": "HtmlToText"
+                          },
+                          "parameters": {
+                            "Content": "@concat('<div>', coalesce(items('Every_missing_In')?['body'], ''), '</div>')"
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        }
+                      },
+                      "Add_In": {
+                        "runAfter": {
+                          "Text_In": [
+                            "Succeeded"
+                          ]
+                        },
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                            "connectionName": "shared_sharepointonline",
+                            "operationId": "PostItem"
+                          },
+                          "parameters": {
+                            "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                            "table": "Email log",
+                            "item/Title": "@if(empty(trim(coalesce(items('Every_missing_In')?['subject'], ''))), '(no subject)', take(items('Every_missing_In')?['subject'], 255))",
+                            "item/CEMessageId": "@take(items('Every_missing_In')?['internetMessageId'], 255)",
+                            "item/CEDirection/Value": "In",
+                            "item/CEFrom": "@take(coalesce(items('Every_missing_In')?['from'], ''), 255)",
+                            "item/CETo": "@concat(coalesce(items('Every_missing_In')?['toRecipients'], ''), if(empty(items('Every_missing_In')?['ccRecipients']), '', concat('; ', items('Every_missing_In')?['ccRecipients'])))",
+                            "item/CEReceived": "@items('Every_missing_In')?['receivedDateTime']",
+                            "item/CEAttachment": "@coalesce(items('Every_missing_In')?['hasAttachments'], false)",
+                            "item/CEText": "@take(trim(string(outputs('Text_In')?['body'])), 20000)",
+                            "item/CEConversation": "@take(coalesce(items('Every_missing_In')?['conversationId'], ''), 255)",
+                            "item/CEStatus/Value": "New",
+                            "item/CEAttempts": 0
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        }
+                      }
+                    }
+                  },
+                  "Emails_Out": {
+                    "runAfter": {
+                      "Every_missing_In": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                        "connectionName": "shared_office365",
+                        "operationId": "GetEmailsV3"
+                      },
+                      "parameters": {
+                        "mailboxAddress": "@parameters('Customer enquiries - mailbox (zhisong_CEMailbox)')",
+                        "folderPath": "SentItems",
+                        "fetchOnlyUnread": false,
+                        "includeAttachments": false,
+                        "top": 500,
+                        "searchQuery": "received>=@{formatDateTime(addDays(outputs('Look_back_to'), -1), 'yyyy-MM-dd')}"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    }
+                  },
+                  "Missing_Out": {
+                    "runAfter": {
+                      "Emails_Out": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Query",
+                    "inputs": {
+                      "from": "@body('Emails_Out')?['value']",
+                      "where": "@and(not(contains(body('Logged_IDs'), take(item()?['internetMessageId'], 255))), greaterOrEquals(ticks(item()?['receivedDateTime']), ticks(outputs('Look_back_to'))), less(ticks(item()?['receivedDateTime']), ticks(addMinutes(utcNow(), -15))))"
+                    }
+                  },
+                  "Every_missing_Out": {
+                    "runAfter": {
+                      "Missing_Out": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Foreach",
+                    "foreach": "@body('Missing_Out')",
+                    "runtimeConfiguration": {
+                      "concurrency": {
+                        "repetitions": 1
+                      }
+                    },
+                    "actions": {
+                      "Text_Out": {
+                        "runAfter": {},
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_conversionservice",
+                            "connectionName": "shared_conversionservice",
+                            "operationId": "HtmlToText"
+                          },
+                          "parameters": {
+                            "Content": "@concat('<div>', coalesce(items('Every_missing_Out')?['body'], ''), '</div>')"
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        }
+                      },
+                      "Add_Out": {
+                        "runAfter": {
+                          "Text_Out": [
+                            "Succeeded"
+                          ]
+                        },
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                            "connectionName": "shared_sharepointonline",
+                            "operationId": "PostItem"
+                          },
+                          "parameters": {
+                            "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                            "table": "Email log",
+                            "item/Title": "@if(empty(trim(coalesce(items('Every_missing_Out')?['subject'], ''))), '(no subject)', take(items('Every_missing_Out')?['subject'], 255))",
+                            "item/CEMessageId": "@take(items('Every_missing_Out')?['internetMessageId'], 255)",
+                            "item/CEDirection/Value": "Out",
+                            "item/CEFrom": "@take(coalesce(items('Every_missing_Out')?['from'], ''), 255)",
+                            "item/CETo": "@concat(coalesce(items('Every_missing_Out')?['toRecipients'], ''), if(empty(items('Every_missing_Out')?['ccRecipients']), '', concat('; ', items('Every_missing_Out')?['ccRecipients'])))",
+                            "item/CEReceived": "@items('Every_missing_Out')?['receivedDateTime']",
+                            "item/CEAttachment": "@coalesce(items('Every_missing_Out')?['hasAttachments'], false)",
+                            "item/CEText": "@take(trim(string(outputs('Text_Out')?['body'])), 20000)",
+                            "item/CEConversation": "@take(coalesce(items('Every_missing_Out')?['conversationId'], ''), 255)",
+                            "item/CEStatus/Value": "New",
+                            "item/CEAttempts": 0
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "Reminder": {
+                "type": "Scope",
+                "runAfter": {},
+                "actions": {
+                  "Reminder_setting": {
+                    "runAfter": {},
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                        "parameters/method": "GET",
+                        "parameters/uri": "_api/web/lists/getbytitle('Settings')/items?$select=CEValue&$top=1&$filter=Title eq 'Reminder after working days'",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=minimalmetadata",
+                          "Content-Type": "application/json;odata=nometadata"
+                        }
+                      },
+                      "authentication": "@parameters('$authentication')",
+                      "retryPolicy": {
+                        "type": "fixed",
+                        "count": 2,
+                        "interval": "PT5S"
+                      }
+                    }
+                  },
+                  "Limit": {
+                    "runAfter": {
+                      "Reminder_setting": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Compose",
+                    "inputs": "@int(trim(coalesce(first(body('Reminder_setting')?['value'])?['CEValue'], '1')))"
+                  },
+                  "Open_enquiries": {
+                    "runAfter": {
+                      "Limit": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                        "parameters/method": "GET",
+                        "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items?$select=Id,Title,CECustomer,CEEventType,CEEventDate,CEReceived&$orderby=CEReceived&$top=500&$filter=CEStage eq 'New' and CELastFrom eq 'Customer'",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=minimalmetadata",
+                          "Content-Type": "application/json;odata=nometadata"
+                        }
+                      },
+                      "authentication": "@parameters('$authentication')",
+                      "retryPolicy": {
+                        "type": "fixed",
+                        "count": 2,
+                        "interval": "PT5S"
+                      }
+                    }
+                  },
+                  "Late_enquiries": {
+                    "runAfter": {
+                      "Open_enquiries": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Query",
+                    "inputs": {
+                      "from": "@body('Open_enquiries')?['value']",
+                      "where": "@and(not(empty(item()?['CEReceived'])), greaterOrEquals(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), '{{TIME_ZONE}}')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), '{{TIME_ZONE}}')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CEReceived'], '{{TIME_ZONE}}')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CEReceived'], '{{TIME_ZONE}}')), 864000000000), 7), 1), 5))), outputs('Limit')))"
+                    }
+                  },
+                  "Lines": {
+                    "runAfter": {
+                      "Late_enquiries": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Select",
+                    "inputs": {
+                      "from": "@body('Late_enquiries')",
+                      "select": "@concat('<li>', concat('<a href=\"', parameters('Customer enquiries - site address (zhisong_CESiteUrl)'), '/Lists/Enquiries/DispForm.aspx?ID=', string(item()?['Id']), '\">', item()?['Title'], '</a>'), ': ', replace(replace(coalesce(item()?['CECustomer'], ''), '&', '&amp;'), '<', '&lt;'), ', ', concat(coalesce(item()?['CEEventType'], 'Event'), if(empty(item()?['CEEventDate']), '', concat(' on ', formatDateTime(addHours(item()?['CEEventDate'], 12), 'd MMMM yyyy', 'en-US')))), ', waiting ', string(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), '{{TIME_ZONE}}')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), '{{TIME_ZONE}}')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CEReceived'], '{{TIME_ZONE}}')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CEReceived'], '{{TIME_ZONE}}')), 864000000000), 7), 1), 5)))), if(equals(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), '{{TIME_ZONE}}')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), '{{TIME_ZONE}}')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CEReceived'], '{{TIME_ZONE}}')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CEReceived'], '{{TIME_ZONE}}')), 864000000000), 7), 1), 5))), 1), ' working day', ' working days'), '</li>')"
+                    }
+                  },
+                  "Emails_to_check": {
+                    "runAfter": {
+                      "Lines": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                        "connectionName": "shared_sharepointonline",
+                        "operationId": "HttpRequest"
+                      },
+                      "parameters": {
+                        "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
+                        "parameters/method": "GET",
+                        "parameters/uri": "_api/web/lists/getbytitle('Email log')/items?$select=Id&$top=500&$filter=CEStatus eq 'Needs checking'",
+                        "parameters/headers": {
+                          "Accept": "application/json;odata=minimalmetadata",
+                          "Content-Type": "application/json;odata=nometadata"
+                        }
+                      },
+                      "authentication": "@parameters('$authentication')",
+                      "retryPolicy": {
+                        "type": "fixed",
+                        "count": 2,
+                        "interval": "PT5S"
+                      }
+                    }
+                  },
+                  "Something_to_report": {
+                    "runAfter": {
+                      "Emails_to_check": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "If",
+                    "expression": {
+                      "and": [
+                        {
+                          "equals": [
+                            "@or(greater(length(body('Late_enquiries')), 0), greater(length(body('Emails_to_check')?['value']), 0))",
+                            true
+                          ]
+                        }
+                      ]
+                    },
+                    "actions": {
+                      "Send_the_reminder": {
+                        "runAfter": {},
+                        "type": "OpenApiConnection",
+                        "inputs": {
+                          "host": {
+                            "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                            "connectionName": "shared_teams",
+                            "operationId": "PostMessageToConversation"
+                          },
+                          "parameters": {
+                            "poster": "Flow bot",
+                            "location": "Channel",
+                            "body/recipient/groupId": "@parameters('Customer enquiries - team ID (zhisong_CETeamId)')",
+                            "body/recipient/channelId": "@parameters('Customer enquiries - channel ID (zhisong_CEChannelId)')",
+                            "body/messageBody": "@concat(if(greater(length(body('Late_enquiries')), 0), concat('<p><b>Customers waiting for our proposal: ', string(length(body('Late_enquiries'))), '</b></p><ul>', join(body('Lines'), ''), '</ul>'), ''), if(greater(length(body('Emails_to_check')?['value']), 0), concat('<p><b>Emails to check: ', string(length(body('Emails_to_check')?['value'])), '</b> <a href=\"', parameters('Customer enquiries - site address (zhisong_CESiteUrl)'), '/Lists/EmailLog/Needs%20checking.aspx\">Open the list</a></p>'), ''))"
+                          },
+                          "authentication": "@parameters('$authentication')"
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "When_the_flow_fails": {
+            "type": "Scope",
+            "runAfter": {
+              "Work": [
+                "Failed",
+                "TimedOut"
+              ]
+            },
+            "actions": {
+              "Tell_the_team": {
+                "runAfter": {},
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                    "connectionName": "shared_teams",
+                    "operationId": "PostMessageToConversation"
+                  },
+                  "parameters": {
+                    "poster": "Flow bot",
+                    "location": "Channel",
+                    "body/recipient/groupId": "@parameters('Customer enquiries - team ID (zhisong_CETeamId)')",
+                    "body/recipient/channelId": "@parameters('Customer enquiries - channel ID (zhisong_CEChannelId)')",
+                    "body/messageBody": "@concat('<p><b>The daily check did not finish.</b><br>', replace(replace('The reminder or the search for missing emails failed.', '&', '&amp;'), '<', '&lt;'), '<br><a href=\"', concat('https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name']), '\">Open the flow run</a></p>')"
+                  },
+                  "authentication": "@parameters('$authentication')"
+                }
+              },
+              "Stop_as_failed": {
+                "runAfter": {
+                  "Tell_the_team": [
+                    "Succeeded",
+                    "Failed",
+                    "TimedOut",
+                    "Skipped"
+                  ]
+                },
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Failed",
+                  "runError": {
+                    "code": "DailyCheckFailed",
+                    "message": "The daily check did not finish."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -209,3 +209,57 @@ def test_marks_without_a_waiting_email_are_removed():
     actions = process_actions()
     assert "CECheck eq 1" in actions["Marked_enquiries"]["inputs"]["parameters"]["parameters/uri"]
     assert actions["Every_marked_enquiry"]["type"] == "Foreach"
+
+
+# ---------------------------------------------------------------- the daily check
+def daily():
+    return definition("daily-check")
+
+
+def test_daily_check_runs_weekdays_at_nine():
+    (trigger,) = daily()["triggers"].values()
+    assert trigger["recurrence"]["frequency"] == "Week"
+    assert trigger["recurrence"]["schedule"] == {"weekDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], "hours": ["9"], "minutes": [0]}
+    assert trigger["recurrence"]["timeZone"] == "{{TIME_ZONE}}"  # from the private settings
+
+
+def test_catch_up_covers_three_days_and_both_folders():
+    actions = dict(walk(daily()["actions"]))
+    reads = [a["inputs"]["parameters"] for a in actions.values() if operation(a) == "GetEmailsV3"]
+    assert {r["folderPath"] for r in reads} == {"Inbox", "SentItems"}
+    assert all("Look_back_to" in r["searchQuery"] for r in reads)
+    assert "addDays(utcNow(), -3)" in actions["Look_back_to"]["inputs"]
+    assert "First_log_row" in actions["Look_back_to"]["inputs"]  # never emails from before the start
+
+
+def test_catch_up_writes_the_same_row_as_the_capture_flows():
+    def rows(name):
+        return [a["inputs"]["parameters"] for _, a in walk(definition(name)["actions"]) if operation(a) == "PostItem"]
+    added = {r["item/CEDirection/Value"]: r for r in rows("daily-check")}
+    assert set(added) == {"In", "Out"}
+    for name, (_, direction) in CAPTURE.items():
+        (normal,) = rows(name)
+        assert set(added[direction]) == set(normal)
+        for column, value in normal.items():
+            assert re.sub(r"items\('\w+'\)\?\['(\w+)'\]", r"triggerOutputs()?['body/\1']", str(added[direction][column])).replace(f"Text_{direction}", "Email_as_text") == str(value), column
+
+
+def test_nothing_to_report_means_no_message():
+    actions = dict(walk(daily()["actions"]))
+    assert "Send_the_reminder" in actions["Something_to_report"]["actions"] and not actions["Something_to_report"]["else"]["actions"]
+
+
+def test_working_days():
+    """The same formula as in the flow, against a plain count."""
+    from datetime import date, timedelta
+    from tools import make_flows
+    assert "864000000000" in make_flows.weekdays_until("x")
+
+    def until(day):
+        n = day.toordinal() - 1  # 1 January 0001 was a Monday
+        return n // 7 * 5 + min(n % 7 + 1, 5)
+    for start in range(14):
+        for length in range(30):
+            a = date(2026, 12, 14) + timedelta(start)
+            b = a + timedelta(length)
+            assert until(b) - until(a) == sum((a + timedelta(i)).weekday() < 5 for i in range(1, length + 1))
