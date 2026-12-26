@@ -3,6 +3,8 @@
   python tools/run_cases.py send            send all emails, wave by wave (the lists must be empty)
   python tools/run_cases.py check before    compare before a person has decided
   python tools/run_cases.py check after     compare after the decisions in the "Needs checking" view
+  python tools/run_cases.py again           process every finished email again: no enquiry may change
+  python tools/run_cases.py burst           close all enquiries, then send 20 emails at once
 
 `check` also writes the result as JSON with --save FILE.
 """
@@ -126,9 +128,63 @@ def send_all(data: dict) -> None:
         print(f"wave {number}: {len(wave['emails'])} emails, done in {time.time() - start:.0f} s", flush=True)
 
 
+# ---------------------------------------------------------------- two more checks
+def content(enquiries: list[dict]) -> dict:
+    """What a person would see in every enquiry, without the technical columns that change with every save."""
+    return {e["Id"]: {k: v for k, v in e.items() if k == "Title" or k.startswith("CE")} for e in enquiries}
+
+
+def again(lists: Lists) -> list[str]:
+    """T4. A person has corrected a value first; every Done email is then set back to New."""
+    first = min(lists.rows("Enquiries"), key=lambda e: e["Id"])
+    lists.change("Enquiries", first["Id"], CEGuests=61)
+    before, versions = content(lists.rows("Enquiries")), {e: lists.versions("Enquiries", e) for e in content(lists.rows("Enquiries"))}
+    log = lists.rows("Email log")
+    done = [r["Id"] for r in log if r["CEStatus"] == "Done"]
+    for row in done:
+        lists.change("Email log", row, CEStatus="New")
+    wait_until_done(lists, len(log), 900)
+    after = content(lists.rows("Enquiries"))
+    now = {e: lists.versions("Enquiries", e) for e in after}
+    lists.change("Enquiries", first["Id"], CEGuests=first["CEGuests"])
+    lines = [f"enquiry {e}: {k} was {v!r}, is {after.get(e, {}).get(k)!r}" for e, row in before.items() for k, v in row.items() if after.get(e, {}).get(k) != v]
+    lines += [f"enquiry {e}: was created" for e in after if e not in before]
+    lines += [f"enquiry {e}: {versions[e]} versions, now {now.get(e)}" for e in before if now.get(e) != versions[e]]
+    lines += [f"log row {r['Id']}: {r['CEStatus']}" for r in lists.rows("Email log") if r["Id"] in done and r["CEStatus"] != "Done"]
+    print(f"{len(done)} emails processed again, {len(before)} enquiries compared")
+    return lines
+
+
+def burst_differences(log: list[dict], enquiries: list[dict], customers: int, emails: int) -> list[str]:
+    """Each customer gets one enquiry. Their other emails arrive while it is open, so a person must decide about those."""
+    count = {status: sum(r["CEStatus"] == status for r in log) for status in {r["CEStatus"] for r in log}}
+    wanted = {"Done": customers, "Needs checking": emails - customers}
+    lines = [] if count == wanted else [f"log: {count}, expected {wanted}"]
+    lines += [] if len({r["CEMessageId"] for r in log}) == len(log) == emails else [f"log: {len(log)} rows, expected {emails} different emails"]
+    lines += [f"{r['Title']}: attempt {r['CEAttempts']:.0f}" for r in log if r["CEAttempts"] != 1]
+    lines += [] if len(enquiries) == customers == len({e["CEEmail"].lower() for e in enquiries}) else [f"{len(enquiries)} new enquiries, expected {customers}"]
+    return lines
+
+
+def burst(lists: Lists, emails: int = 20) -> list[str]:
+    old_log, old = {r["Id"] for r in lists.rows("Email log")}, lists.rows("Enquiries")
+    for enquiry in old:
+        if enquiry["CEStage"] != "Closed":
+            lists.change("Enquiries", enquiry["Id"], CEStage="Closed")
+    customers = ("emma", "oakline", "lucia")
+    start = time.time()
+    send_together(Dataverse(), [{"from": customers[n % 3], "kind": "new", "subject": f"Burst {n + 1:02}", "text": f"Hello, could you cater a dinner for {30 + n} people on {n + 1} February 2028 at Mill House?"} for n in range(emails)], {})
+    sent = time.time() - start
+    wait_until_done(lists, len(old_log) + emails, 1500)
+    log = [r for r in lists.rows("Email log") if r["Id"] not in old_log]
+    times = sorted(datetime.fromisoformat(r["CEReceived"].rstrip("Z")) for r in log)
+    print(f"{len(log)} emails received within {(times[-1] - times[0]).total_seconds():.0f} s, all processed {time.time() - start - sent:.0f} s after the last one was sent")
+    return burst_differences(log, [e for e in lists.rows("Enquiries") if e["Id"] not in {o["Id"] for o in old}], len(customers), emails)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("send", "check"))
+    parser.add_argument("what", choices=("send", "check", "again", "burst"))
     parser.add_argument("part", nargs="?", choices=("before", "after"), default="before")
     parser.add_argument("--save", type=Path)
     args = parser.parse_args()
@@ -136,6 +192,10 @@ def main() -> int:
     if args.what == "send":
         send_all(data)
         return 0
+    if args.what in ("again", "burst"):
+        lines = again(Lists()) if args.what == "again" else burst(Lists())
+        print("\n".join(lines) or "everything is as expected")
+        return 1 if lines else 0
     actual, _ = read_state(Lists())
     lines = compare(fixed_names(expected_state(data, args.part)), actual)
     if args.save:

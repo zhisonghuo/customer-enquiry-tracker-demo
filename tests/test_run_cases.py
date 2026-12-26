@@ -1,6 +1,6 @@
 import json
 
-from tools.run_cases import CASES, SENDERS, compare
+from tools.run_cases import CASES, SENDERS, burst_differences, compare
 
 ENQUIRY = {"case": "T1", "stage": "New", "guests": "60", "budget": {"has": "1,500"}}
 ROW = {"case": "T1", "status": "Done"}
@@ -46,3 +46,19 @@ def test_cases_are_complete():
         for email in wave["emails"]:
             assert email["from"] in SENDERS
             assert "@" not in email["text"].replace("@harbourbooks.example", "")
+
+
+def burst_log(**first):
+    rows = [{"Title": f"Burst {n}", "CEMessageId": str(n), "CEStatus": "Done" if n < 3 else "Needs checking", "CEAttempts": 1.0} for n in range(20)]
+    rows[0] |= first
+    return rows
+
+
+def test_burst_with_one_enquiry_for_each_customer_is_right():
+    assert burst_differences(burst_log(), [{"CEEmail": c} for c in "abc"], 3, 20) == []
+
+
+def test_burst_reports_a_duplicate_enquiry_a_second_attempt_and_a_lost_email():
+    assert burst_differences(burst_log(), [{"CEEmail": c} for c in "abcc"], 3, 20)
+    assert burst_differences(burst_log(CEAttempts=2.0), [{"CEEmail": c} for c in "abc"], 3, 20)
+    assert burst_differences(burst_log()[:19], [{"CEEmail": c} for c in "abc"], 3, 20)
