@@ -1,0 +1,13 @@
+<environmentvariabledefinition schemaname="zhisong_CETeamId">
+  <description default="The team that gets the reminder and the alerts.">
+    <label description="The team that gets the reminder and the alerts." languagecode="1033" />
+  </description>
+  <displayname default="Customer enquiries - team ID">
+    <label description="Customer enquiries - team ID" languagecode="1033" />
+  </displayname>
+  <introducedversion>1.0.0.0</introducedversion>
+  <iscustomizable>1</iscustomizable>
+  <isrequired>0</isrequired>
+  <secretstore>0</secretstore>
+  <type>100000000</type>
+</environmentvariabledefinition>

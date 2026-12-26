@@ -1,0 +1,13 @@
+<environmentvariabledefinition schemaname="zhisong_CESiteUrl">
+  <description default="The SharePoint site with the lists.">
+    <label description="The SharePoint site with the lists." languagecode="1033" />
+  </description>
+  <displayname default="Customer enquiries - site address">
+    <label description="Customer enquiries - site address" languagecode="1033" />
+  </displayname>
+  <introducedversion>1.0.0.0</introducedversion>
+  <iscustomizable>1</iscustomizable>
+  <isrequired>0</isrequired>
+  <secretstore>0</secretstore>
+  <type>100000000</type>
+</environmentvariabledefinition>
