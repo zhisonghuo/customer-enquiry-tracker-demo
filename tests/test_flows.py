@@ -108,3 +108,66 @@ def test_wrong_environment_stops_deploy():
     with pytest.raises(WrongEnvironment):
         confirm_environment({"TenantId": "a", "EnvironmentId": "other"}, settings)
     confirm_environment({"TenantId": "A", "EnvironmentId": "b"}, settings)
+
+
+# ---------------------------------------------------------------- the generator and the processing flow
+def process_actions():
+    return dict(walk(definition("process-email-log")["actions"]))
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_flow_files_are_what_the_generator_writes(name):
+    from tools import make_flows
+    assert (deploy_flow.FOLDER / f"{name}.json").read_text(encoding="utf-8") == make_flows.text(name)
+
+
+def test_one_run_at_a_time():
+    trigger = next(iter(definition("process-email-log")["triggers"].values()))
+    assert trigger["runtimeConfiguration"]["concurrency"]["runs"] == 1
+
+
+def test_trigger_ignores_finished_rows():
+    trigger = next(iter(definition("process-email-log")["triggers"].values()))
+    (only,) = trigger["conditions"]
+    assert "'New'" in only["expression"] and "'Needs checking'" in only["expression"] and "CEDecision" in only["expression"]
+    assert not re.search("'(Done|Ignored|Failed|Processing)'", only["expression"])
+
+
+def test_rules_in_flow_equal_rules_json():
+    flow = json.loads(deploy_flow.fill(json.dumps(definition("process-email-log")).replace("{{prompt:CE Read email}}", "x"), FakeDataverse()))
+    rules = dict(walk(flow["actions"]))["Rules"]["inputs"]
+    assert rules == json.loads(deploy_flow.RULES.read_text(encoding="utf-8"))
+
+
+def test_applied_id_is_saved_with_the_change():
+    actions = process_actions()
+    changes = [a for a in actions.values() if operation(a) == "HttpRequest" and "'Enquiries'" in a["inputs"]["parameters"]["parameters/uri"]
+               and a["inputs"]["parameters"]["parameters/method"] == "POST"]
+    bodies = [a["inputs"]["parameters"]["parameters/body"] for a in changes]
+    assert len(bodies) == 3 and sum("Columns_to_save" in b for b in bodies) == 2  # create, update; the third only sets the reference
+    assert any("CEApplied" in c for c in actions["All_columns"]["inputs"])
+
+
+def test_an_enquiry_changed_by_a_person_in_between_is_not_overwritten():
+    headers = process_actions()["Update_enquiry"]["inputs"]["parameters"]["parameters/headers"]
+    assert "odata.etag" in headers["IF-MATCH"]
+
+
+def test_automatic_replies_never_reach_the_prompt():
+    step = process_actions()["Automatic_reply"]
+    assert "Read_email" in step["else"]["actions"] and "Read_email" not in json.dumps(step["actions"])
+
+
+def test_groups_are_not_nested_too_deep():
+    def depth(actions, level=0):
+        return max([level] + [depth(branch.get("actions", {}), level + 1) for a in actions.values()
+                              for branch in (a, a.get("else", {}), a.get("default", {}), *a.get("cases", {}).values()) if branch.get("actions")])
+    assert depth(process_actions() and definition("process-email-log")["actions"]) <= 8  # the limit in Power Automate
+
+
+def test_details_in_an_email_of_type_other_are_not_lost():
+    step = process_actions()["Kind_for_the_rule"]["inputs"]
+    for field in ("eventType", "eventDate", "guests", "location", "budget", "specialRequests"):
+        assert f"['{field}']" in step
+    assert "'details'" in step and "['phone']" not in step
+    assert "outputs('Kind_for_the_rule')" in json.dumps(process_actions()["Rule"]["inputs"])

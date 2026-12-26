@@ -1,0 +1,352 @@
+"""Writes the flow definitions in flows/. Change this file, run it, then deploy with tools/deploy_flow.py.
+
+  python tools/make_flows.py
+
+A test checks that flows/ is what this file produces.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+FOLDER = Path(__file__).resolve().parents[1] / "flows"
+API = "/providers/Microsoft.PowerApps/apis/"
+OUTLOOK, SHAREPOINT, TEAMS, CONVERSION, DATAVERSE = "shared_office365", "shared_sharepointonline", "shared_teams", "shared_conversionservice", "shared_commondataserviceforapps"
+REFERENCES = {OUTLOOK: "zhisong_ceoutlook", SHAREPOINT: "zhisong_cesharepoint", TEAMS: "zhisong_ceteams", CONVERSION: "zhisong_ceconversion", DATAVERSE: "zhisong_cedataverse"}
+SETTINGS = {  # name in the flow -> name in the solution, description
+    "Customer enquiries - site address (zhisong_CESiteUrl)": ("zhisong_CESiteUrl", "The SharePoint site with the lists."),
+    "Customer enquiries - mailbox (zhisong_CEMailbox)": ("zhisong_CEMailbox", "The shared mailbox that receives the enquiries."),
+    "Customer enquiries - team ID (zhisong_CETeamId)": ("zhisong_CETeamId", "The team that gets the reminder and the alerts."),
+    "Customer enquiries - channel ID (zhisong_CEChannelId)": ("zhisong_CEChannelId", "The channel for the reminder and the alerts."),
+}
+SITE, BOX, TEAM, CHANNEL = (f"parameters('{name}')" for name in SETTINGS)
+OK, FAILED, ANY = ["Succeeded"], ["Failed", "TimedOut"], ["Succeeded", "Failed", "TimedOut", "Skipped"]
+RUN_LINK = "'https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name']"
+
+
+# ---------------------------------------------------------------- building blocks
+def connector(api: str, operation: str, parameters: dict, **more) -> dict:
+    return {"type": "OpenApiConnection", "inputs": {"host": {"apiId": API + api, "connectionName": api, "operationId": operation}, "parameters": parameters, "authentication": "@parameters('$authentication')"}, **more}
+
+
+def compose(value) -> dict:
+    return {"type": "Compose", "inputs": value}
+
+
+def query(source: str, where: str) -> dict:
+    return {"type": "Query", "inputs": {"from": "@" + source, "where": "@" + where}}
+
+
+def select(source: str, value) -> dict:
+    return {"type": "Select", "inputs": {"from": "@" + source, "select": value}}
+
+
+def condition(test: str, yes: dict, no: dict | None = None, **more) -> dict:
+    return {"type": "If", "expression": {"and": [{"equals": ["@" + test, True]}]}, "actions": yes, "else": {"actions": no or {}}, **more}
+
+
+def chain(steps: dict) -> dict:
+    """Each step runs after the one before it, unless it says otherwise."""
+    done, before = {}, None
+    for name, step in steps.items():
+        done[name] = {"runAfter": {before: OK} if before else {}, **step}
+        before = name
+    return done
+
+
+def rest(method: str, uri: str, body: str = "", etag: str = "") -> dict:
+    """A SharePoint request. PATCH changes only the given columns, and only if nobody changed the item since `etag`."""
+    headers = {"Accept": "application/json;odata=minimalmetadata", "Content-Type": "application/json;odata=nometadata"}
+    if method == "PATCH":
+        headers |= {"X-HTTP-Method": "MERGE", "IF-MATCH": etag or "*"}
+    parameters = {"dataset": "@" + SITE, "parameters/method": "GET" if method == "GET" else "POST", "parameters/uri": uri, "parameters/headers": headers}
+    if body:
+        parameters["parameters/body"] = body
+    step = connector(SHAREPOINT, "HttpRequest", parameters)
+    step["inputs"]["retryPolicy"] = {"type": "fixed", "count": 2, "interval": "PT5S"}
+    return step
+
+
+def items(name: str) -> str:
+    return f"_api/web/lists/getbytitle('{name}')/items"
+
+
+def escaped(text: str) -> str:
+    return f"replace(replace({text}, '&', '&amp;'), '<', '&lt;')"
+
+
+def alert(title: str, subject: str, link: str, link_text: str) -> dict:
+    return connector(TEAMS, "PostMessageToConversation", {
+        "poster": "Flow bot", "location": "Channel", "body/recipient/groupId": "@" + TEAM, "body/recipient/channelId": "@" + CHANNEL,
+        "body/messageBody": f"@concat('<p><b>{title}</b><br>', {escaped(subject)}, '<br><a href=\"', {link}, '\">{link_text}</a></p>')"})
+
+
+def stop(code: str, message: str) -> dict:
+    return {"type": "Terminate", "runAfter": {"Tell_the_team": ANY}, "inputs": {"runStatus": "Failed", "runError": {"code": code, "message": message}}}
+
+
+def flow(name: str, description: str, trigger: dict, actions: dict) -> dict:
+    text = json.dumps([trigger, actions])
+    return {"name": name, "description": description, "flow": {"schemaVersion": "1.0.0.0", "properties": {
+        "connectionReferences": {api: {"runtimeSource": "embedded", "connection": {"connectionReferenceLogicalName": reference}, "api": {"name": api}}
+                                 for api, reference in REFERENCES.items() if f'"{api}"' in text},
+        "definition": {"$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#", "contentVersion": "1.0.0.0",
+                       "parameters": {"$authentication": {"defaultValue": {}, "type": "SecureObject"}, "$connections": {"defaultValue": {}, "type": "Object"},
+                                      **{key: {"type": "String", "metadata": {"schemaName": schema, "description": about}} for key, (schema, about) in SETTINGS.items() if key in text}},
+                       "triggers": trigger, "actions": actions}}}}
+
+
+# ---------------------------------------------------------------- 1 and 2: add each email to the log
+def capture(name: str, description: str, folder: str, direction: str) -> dict:
+    def mail(field: str) -> str:
+        return f"triggerOutputs()?['body/{field}']"
+    subject = f"if(empty(trim(coalesce({mail('subject')}, ''))), '(no subject)', take({mail('subject')}, 255))"
+    trigger = connector(OUTLOOK, "SharedMailboxOnNewEmailV2", {"mailboxAddress": "@" + BOX, "folderId": folder, "includeAttachments": False, "hasAttachments": False},
+                        recurrence={"frequency": "Minute", "interval": 1}, splitOn="@triggerOutputs()?['body/value']")
+    log = {
+        "Email_as_text": connector(CONVERSION, "HtmlToText", {"Content": f"@concat('<div>', coalesce({mail('body')}, ''), '</div>')"}),
+        "Add_to_the_log": connector(SHAREPOINT, "PostItem", {
+            "dataset": "@" + SITE, "table": "Email log",
+            "item/Title": "@" + subject,
+            "item/CEMessageId": f"@take({mail('internetMessageId')}, 255)",
+            "item/CEDirection/Value": direction,
+            "item/CEFrom": f"@take(coalesce({mail('from')}, ''), 255)",
+            "item/CETo": f"@concat(coalesce({mail('toRecipients')}, ''), if(empty({mail('ccRecipients')}), '', concat('; ', {mail('ccRecipients')})))",
+            "item/CEReceived": "@" + mail("receivedDateTime"),
+            "item/CEAttachment": f"@coalesce({mail('hasAttachments')}, false)",
+            "item/CEText": "@take(trim(string(outputs('Email_as_text')?['body'])), 20000)",
+            "item/CEConversation": f"@take(coalesce({mail('conversationId')}, ''), 255)",
+            "item/CEStatus/Value": "New", "item/CEAttempts": 0}),
+    }
+    return flow(name, description, {"When_an_email_arrives": trigger}, {
+        "Log_the_email": {"type": "Scope", "runAfter": {}, "actions": chain(log)},
+        "Already_in_the_log": {
+            "type": "If", "runAfter": {"Log_the_email": FAILED},
+            "description": "The list refuses a second row with the same message ID. That is not a problem: the email is logged once.",
+            "expression": {"and": [{"contains": ["@string(outputs('Add_to_the_log'))", "duplicate values were found"]}]},
+            "actions": {},
+            "else": {"actions": chain({
+                "Tell_the_team": alert("An email could not be logged.", f"concat('Subject: ', {subject})", f"concat({RUN_LINK})", "Open the flow run"),
+                "Stop_as_failed": stop("EmailNotLogged", "The email could not be added to the log.")})}}})
+
+
+# ---------------------------------------------------------------- 3: work through the log
+DETAILS = {  # column -> field in the AI's answer, name in "Missing details" (empty: never listed as missing)
+    "CEEventType": ("eventType", "event type"), "CEEventDate": ("eventDate", "date"), "CEGuests": ("guests", "guests"),
+    "CELocation": ("location", "location"), "CEBudget": ("budget", "budget"), "CEPhone": ("phone", ""), "CERequests": ("specialRequests", ""),
+}
+FIELDS = ("customer", "phone", "eventType", "eventDate", "guests", "location", "specialRequests", "budget", "customerEmail")
+TYPES = ("enquiry", "details", "proposal", "confirmation", "decline", "other")
+UPDATES = ("fill", "propose", "confirm", "touch")
+ANSWER_SCHEMA = {
+    "type": "object", "required": ["emailType", "clear", "evidence", "asksForChanges", "language", "fields"],
+    "properties": {"emailType": {"type": "string", "enum": list(TYPES)}, "clear": {"type": "boolean"}, "evidence": {"type": "string"},
+                   "asksForChanges": {"type": "boolean"}, "language": {"type": "string"},
+                   "fields": {"type": "object", "required": list(FIELDS), "properties": {
+                       name: {"type": "object", "required": ["value", "state"], "properties": {"value": {"type": "string"}, "state": {"type": "string"}}} for name in FIELDS}}}}
+LOG_COLUMNS = "Id,Title,CEMessageId,CEDirection,CEFrom,CETo,CEReceived,CEText,CEConversation,CEStatus,CEAttempts"
+ENQUIRY_COLUMNS = "Id,Title,CEEmail,CEStage,CELastEmail,CEProposalSent,CECheck,CEReason,CESource,CEApplied," + ",".join(DETAILS)
+
+
+def out(step: str, *path: str) -> str:
+    return f"outputs('{step}')" + "".join(f"?['{p}']" for p in path)
+
+
+def quoted(text: str) -> str:
+    """For use between single quotes in a SharePoint filter."""
+    return f"@{{encodeUriComponent(replace({text}, '''', ''''''))}}"
+
+
+def as_json(text: str) -> str:
+    """The text as a JSON string, with quotes and line ends escaped."""
+    return f"substring(string(createArray({text})), 1, sub(length(string(createArray({text}))), 2))"
+
+
+def pair(column: str, json_text: str) -> str:
+    return f"concat('\"{column}\":', {json_text})"
+
+
+def process() -> dict:
+    row = lambda column: out("Row", column)  # noqa: E731
+    said = lambda *path: "body('Answer')" + "".join(f"?['{p}']" for p in path)  # noqa: E731
+    old = lambda column: out("Old", column)  # noqa: E731
+    action = out("Decide", "action")
+    incoming = f"equals({row('CEDirection')}, 'In')"
+    is_new = f"equals({action}, 'create')"
+    later = f"or(empty({old('CELastEmail')}), greater(ticks({row('CEReceived')}), ticks(coalesce({old('CELastEmail')}, '1900-01-01T00:00:00Z'))))"
+    applied_before = "not(empty(body('Already_applied')))"
+
+    def found(field: str) -> str:
+        return f"if(equals({said('fields', field, 'state')}, 'found'), trim(coalesce({said('fields', field, 'value')}, '')), '')"
+
+    def new_value(column: str, field: str) -> str:
+        if column == "CEEventType":
+            return f"if(contains({out('Event_types')}, {found(field)}), {found(field)}, '')"
+        if column == "CEGuests":
+            return f"if(isInt({found(field)}), string(int({found(field)})), '')"
+        return f"take({found(field)}, {10 if column == 'CEEventDate' else 2000 if column == 'CERequests' else 255})"
+
+    def old_value(column: str) -> str:
+        if column == "CEEventDate":  # stored as midnight in the site's time zone; half a day later is the right date everywhere
+            return f"if(empty({old(column)}), '', formatDateTime(addHours({old(column)}, 12), 'yyyy-MM-dd'))"
+        if column == "CEGuests":
+            return f"if(equals({old(column)}, null), '', formatNumber({old(column)}, '0', 'en-US'))"
+        return f"coalesce({old(column)}, '')"
+
+    kind = (f"if(and({incoming}, contains({out('Staff')}, toLower({row('CEFrom')}))), 'staff', if(not({said('clear')}), 'unclear', "
+            f"if(not({incoming}), if(equals({said('emailType')}, 'proposal'), 'us_proposal', 'us_other'), if(equals({said('emailType')}, 'proposal'), 'unclear', "
+            f"if(and(equals({said('emailType')}, 'confirmation'), {said('asksForChanges')}), 'confirmation_changes', {said('emailType')})))))")
+    other_customer = f"and(equals({out('Matched_by')}, 'Reference'), not(equals({out('Kind')}, 'staff')), not(equals(toLower(coalesce({out('Enquiry', 'CEEmail')}, '')), {out('Address')})))"
+    has_details = "or(" + ", ".join(f"not(empty({new_value(column, field)}))" for column, (field, _) in DETAILS.items() if column != "CEPhone") + ")"  # a phone number is often just the signature
+    rule = f"{out('Rules', 'automatic')}?[concat({out('Kind_for_the_rule')}, '|', {out('Match')}, if(equals({out('Match')}, 'one'), concat('|', {out('Enquiry', 'CEStage')}), ''))]"
+    waiting = f"or(equals({action}, 'person'), not(empty(body('Others_waiting')?['value'])))"
+    waiting_reason = f"if(equals({action}, 'person'), {out('Decide', 'reason')}, if(empty(body('Others_waiting')?['value']), '', coalesce(first(body('Others_waiting')?['value'])?['CENote'], '')))"
+    marked = f"and(contains(createArray('one', 'several'), {out('Match')}), not({is_new}))"
+
+    columns = [  # one JSON "column":value per entry; empty entries are dropped
+        f"if({is_new}, {pair('CEStage', as_json(chr(39) + 'New' + chr(39)))}, '')",
+        f"if({is_new}, {pair('CECustomer', as_json(f'''if(empty({found('customer')}), {out('Address')}, take({found('customer')}, 255))'''))}, '')",
+        f"if({is_new}, {pair('CEEmail', as_json(out('Address')))}, '')",
+        f"if({is_new}, {pair('CELanguage', as_json(f'''if(contains(createArray('English', 'Spanish'), {said('language')}), {said('language')}, 'Other')'''))}, '')",
+        f"if({is_new}, {pair('CEReceived', as_json(row('CEReceived')))}, '')",
+        f"if({is_new}, {pair('CESource', as_json(row('CEMessageId')))}, '')",
+        f"if(or({is_new}, equals({action}, 'fill')), {pair('CEMissing', as_json('join(body(' + chr(39) + 'Missing_names' + chr(39) + '), ' + chr(39) + ', ' + chr(39) + ')'))}, '')",
+        f"if(and(equals({action}, 'propose'), equals({old('CEStage')}, 'New')), {pair('CEStage', as_json(chr(39) + 'Proposal sent' + chr(39)))}, '')",
+        f"if(and(equals({action}, 'propose'), or(empty({old('CEProposalSent')}), greater(ticks({row('CEReceived')}), ticks(coalesce({old('CEProposalSent')}, '1900-01-01T00:00:00Z'))))), {pair('CEProposalSent', as_json(row('CEReceived')))}, '')",
+        f"if(equals({action}, 'confirm'), {pair('CEStage', as_json(chr(39) + 'Confirmed' + chr(39)))}, '')",
+        f"if(equals({action}, 'confirm'), {pair('CEConfirmed', as_json(row('CEReceived')))}, '')",
+        f"if(and({out('Changes_the_enquiry')}, {later}), {pair('CELastEmail', as_json(row('CEReceived')))}, '')",
+        f"if(and({out('Changes_the_enquiry')}, {later}), {pair('CELastFrom', as_json(f'''if({incoming}, 'Customer', 'Us')'''))}, '')",
+        f"if({out('Changes_the_enquiry')}, {pair('CEApplied', as_json(f'''concat(coalesce({old('CEApplied')}, ''), {row('CEMessageId')}, decodeUriComponent('%0A'))'''))}, '')",
+        f"if(and({applied_before}, empty({old('Title')})), {pair('Title', as_json(f'''concat('ENQ-', formatNumber({old('Id')}, '0000', 'en-US'))'''))}, '')",
+        f"if(and({marked}, or(not(equals(coalesce({old('CECheck')}, false), {waiting})), not(equals(coalesce({old('CEReason')}, ''), {waiting_reason})))), {pair('CECheck', f'''if({waiting}, 'true', 'false')''')}, '')",
+        f"if(and({marked}, or(not(equals(coalesce({old('CECheck')}, false), {waiting})), not(equals(coalesce({old('CEReason')}, ''), {waiting_reason})))), {pair('CEReason', as_json(waiting_reason))}, '')",
+    ]
+
+    def save_row(**values) -> dict:
+        return rest("PATCH", f"{items('Email log')}(@{{{row('Id')}}})", "@string(outputs('Row_result'))" if not values else json.dumps(values, ensure_ascii=False))
+
+    read = {
+        "Read_email": connector(DATAVERSE, "aibuilderpredict_customprompt", {
+            "recordId": "{{prompt:CE Read email}}", "item/requestv2/direction": "@" + row("CEDirection"), "item/requestv2/subject": "@coalesce(" + row("Title") + ", '')",
+            "item/requestv2/text": "@coalesce(" + row("CEText") + ", '')", "item/requestv2/received": f"@formatDateTime({row('CEReceived')}, 'yyyy-MM-dd')",
+            "item/requestv2/eventTypes": f"@join({out('Event_types')}, ', ')"}, limit={"timeout": "PT2M"}),
+        "Answer": {"type": "ParseJson", "description": "An answer in another form fails here and counts as a failed attempt.",
+                   "inputs": {"content": "@" + out("Read_email", "body", "responsev2", "predictionOutput", "text"), "schema": ANSWER_SCHEMA}},
+        "Recipients": query(f"split(replace(toLower(coalesce({row('CETo')}, '')), ' ', ''), ';')", f"and(not(empty(item())), not(contains({out('Staff')}, item())))"),
+        "Address": compose(f"@if({incoming}, toLower({row('CEFrom')}), coalesce(first(body('Recipients')), ''))"),
+        "Kind": compose("@" + kind),
+        "Newest_words": compose(f"@toUpper(concat({row('Title')}, ' ', first(split(first(split(coalesce({row('CEText')}, ''), concat(decodeUriComponent('%0A'), 'From: '))), '-----'))))"),
+        "After_ENQ": compose(f"@split(concat({out('Newest_words')}, 'ENQ-'), 'ENQ-')[1]"),
+        "Numbers": query(f"createArray(take({out('After_ENQ')}, 4), take({out('After_ENQ')}, 5), take({out('After_ENQ')}, 6))", "and(greaterOrEquals(length(trim(item())), 4), isInt(trim(item())))"),
+        "Reference": compose("@if(empty(body('Numbers')), '(none)', concat('ENQ-', trim(last(body('Numbers')))))"),
+        "Same_conversation": rest("GET", f"{items('Email log')}?$select=CEEnquiryId&$top=100&$filter=CEConversation eq '{quoted('if(empty(' + row('CEConversation') + '), ' + chr(39) + '(none)' + chr(39) + ', ' + row('CEConversation') + ')')}' and CEStatus eq 'Done' and CEEnquiryId ne null and Id ne @{{{row('Id')}}}"),
+        "Conversation_IDs": select("body('Same_conversation')?['value']", "@item()?['CEEnquiryId']"),
+        "ID_filter": select("union(body('Conversation_IDs'), body('Conversation_IDs'))", "@concat(' or Id eq ', string(item()))"),
+        "Possible_enquiries": rest("GET", f"{items('Enquiries')}?$select={ENQUIRY_COLUMNS}&$orderby=Id desc&$top=200&$filter=CESource eq '{quoted(row('CEMessageId'))}' or Title eq '@{{{out('Reference')}}}' or CEEmail eq '{quoted('if(empty(' + out('Address') + '), ' + chr(39) + '(none)' + chr(39) + ', ' + out('Address') + ')')}'@{{join(body('ID_filter'), '')}}"),
+        "Already_applied": query("body('Possible_enquiries')?['value']", f"or(equals(item()?['CESource'], {row('CEMessageId')}), contains(coalesce(item()?['CEApplied'], ''), {row('CEMessageId')}))"),
+        "By_thread": query("body('Possible_enquiries')?['value']", "contains(body('Conversation_IDs'), item()?['Id'])"),
+        "By_reference": query("body('Possible_enquiries')?['value']", f"equals(item()?['Title'], {out('Reference')})"),
+        "By_address": query("body('Possible_enquiries')?['value']", f"and(not(empty({out('Address')})), equals(toLower(coalesce(item()?['CEEmail'], '')), {out('Address')}))"),
+        "Matched_by": compose("@if(not(empty(body('By_thread'))), 'Thread', if(not(empty(body('By_reference'))), 'Reference', if(not(empty(body('By_address'))), 'Address', '')))"),
+        "Found": compose(f"@if(equals({out('Matched_by')}, 'Thread'), body('By_thread'), if(equals({out('Matched_by')}, 'Reference'), body('By_reference'), body('By_address')))"),
+        "Open": query(out("Found"), "not(equals(item()?['CEStage'], 'Closed'))"),
+        "Match": compose(f"@if(equals(length(body('Open')), 1), 'one', if(greater(length(body('Open')), 1), 'several', if(empty({out('Found')}), 'none', 'closed')))"),
+        "Enquiry": compose(f"@if({applied_before}, first(body('Already_applied')), if(not(empty(body('Open'))), first(body('Open')), if(empty({out('Found')}), json('{{}}'), first({out('Found')}))))"),
+        "Kind_for_the_rule": {**compose(f"@if(and(equals({out('Kind')}, 'other'), contains(createArray('one', 'none'), {out('Match')}), {has_details}), 'details', {out('Kind')})"),
+                              "description": "A short email such as 'our budget is 2,500 euros' looks like 'other' to the AI. If it holds event details, it counts as new details, so nothing gets lost."},
+        "Rule": compose({"action": f"@if({applied_before}, 'already', if({other_customer}, 'person', coalesce({rule}?['action'], 'person')))",
+                         "reason": f"@if({applied_before}, '', if({other_customer}, 'The reference in this email belongs to an enquiry of another customer.', coalesce({rule}?['reason'], 'There is no rule for this email.')))"}),
+        "Old": compose(f"@if(equals({out('Rule', 'action')}, 'create'), json('{{}}'), {out('Enquiry')})"),
+        "Details": compose([{"column": column, "name": name, "new": "@" + new_value(column, field), "old": "@" + old_value(column)} for column, (field, name) in DETAILS.items()]),
+        "New_details": query(out("Details"), "and(not(empty(item()?['new'])), empty(item()?['old']))"),
+        "Different_details": query(out("Details"), "and(not(empty(item()?['new'])), not(empty(item()?['old'])), not(equals(toLower(item()?['new']), toLower(item()?['old']))))"),
+        "Still_missing": query(out("Details"), "and(not(empty(item()?['name'])), empty(item()?['new']), empty(item()?['old']))"),
+        "Missing_names": select("body('Still_missing')", "@item()?['name']"),
+        "Decide": compose({"action": f"@if(and(equals({out('Rule', 'action')}, 'fill'), not(empty(body('Different_details')))), 'person', {out('Rule', 'action')})",
+                           "reason": f"@if(and(equals({out('Rule', 'action')}, 'fill'), not(empty(body('Different_details')))), 'New details differ from the record.', {out('Rule', 'reason')})"}),
+        "Changes_the_enquiry": compose(f"@contains(createArray('create', {', '.join(repr(a) for a in UPDATES)}), {action})"),
+        "Others_waiting": rest("GET", f"{items('Email log')}?$select=CENote&$orderby=CEReceived desc&$top=1&$filter=CEStatus eq 'Needs checking' and CEEnquiryId eq @{{coalesce({old('Id')}, 0)}} and Id ne @{{{row('Id')}}}"),
+        "Detail_columns": select(f"if(or({is_new}, equals({action}, 'fill')), body('New_details'), json('[]'))",
+                                 f"@concat('\"', item()?['column'], '\":', if(equals(item()?['column'], 'CEGuests'), item()?['new'], {as_json(chr(105) + 'tem()?[' + chr(39) + 'new' + chr(39) + ']')}))"),
+        "All_columns": compose(["@" + c for c in columns]),
+        "Other_columns": query(out("All_columns"), "not(empty(item()))"),
+        "Columns_to_save": compose("@union(body('Detail_columns'), body('Other_columns'))"),
+        "New_or_existing": {
+            "type": "Switch", "expression": f"@if({is_new}, 'create', if(empty({out('Columns_to_save')}), 'nothing', 'update'))", "default": {"actions": {}},
+            "cases": {
+                "Create": {"case": "create", "actions": chain({
+                    "Owner": rest("POST", "_api/web/ensureuser", f"@concat('{{\"logonName\":\"i:0#.f|membership|', trim({out('Settings', 'Default owner')}), '\"}}')"),
+                    "Create_enquiry": rest("POST", items("Enquiries"), f"@concat('{{\"CEOwnerId\":', string(body('Owner')?['Id']), ',', join({out('Columns_to_save')}, ','), '}}')"),
+                    "Set_reference": rest("PATCH", f"{items('Enquiries')}(@{{body('Create_enquiry')?['Id']}})", "{\"Title\":\"ENQ-@{formatNumber(body('Create_enquiry')?['Id'], '0000', 'en-US')}\"}")})},
+                "Update": {"case": "update", "actions": chain({
+                    "Update_enquiry": rest("PATCH", f"{items('Enquiries')}(@{{{old('Id')}}})", f"@concat('{{', join({out('Columns_to_save')}, ','), '}}')", etag=f"@{{{old('odata.etag')}}}")})}}},
+        "Row_result": compose({
+            "CEStatus": f"@if(equals({action}, 'person'), 'Needs checking', if(equals({action}, 'ignore'), 'Ignored', 'Done'))",
+            "CEType": "@" + said("emailType"), "CEAnswer": f"@string(body('Answer'))",
+            "CEMatchedBy": f"@if(or({is_new}, equals({old('CESource')}, {row('CEMessageId')})), 'New enquiry', if(empty({out('Matched_by')}), null, {out('Matched_by')}))",
+            "CEEnquiryId": f"@if({is_new}, body('Create_enquiry')?['Id'], {old('Id')})",
+            "CENote": f"@{out('Decide', 'reason')}"}),
+        "Save_row": save_row(),
+    }
+    handle = {
+        "Mark_as_processing": rest("PATCH", f"{items('Email log')}(@{{{row('Id')}}})", f"{{\"CEStatus\":\"Processing\",\"CEAttempts\":@{{{out('Attempt')}}}}}"),
+        "Subject_to_ignore": query(f"split(coalesce({out('Settings', 'Subjects to ignore')}, ''), ';')", f"and(not(empty(trim(item()))), startsWith(toLower({row('Title')}), toLower(trim(item()))))"),
+        "Automatic_reply": condition(f"and({incoming}, not(empty(body('Subject_to_ignore'))))",
+                                     {"Save_as_ignored": {"runAfter": {}, **save_row(CEStatus="Ignored", CENote="Automatic reply. Not read by the AI.")}}, chain(read)),
+    }
+    one_row = {
+        "Row": compose("@first(body('Next_row')?['value'])"),
+        "Attempt": compose(f"@if(equals({row('CEStatus')}, 'Processing'), add(int(coalesce({row('CEAttempts')}, 0)), 1), 1)"),
+        "Too_many_attempts": condition(f"greater({out('Attempt')}, 3)", chain({
+            "Save_as_failed": save_row(CEStatus="Failed", CENote="Three attempts failed. Set Status back to New to try again."),
+            "Tell_the_team_about_the_email": alert("An email could not be processed.", f"concat('Subject: ', {row('Title')})", f"concat({SITE}, '/Lists/EmailLog/DispForm.aspx?ID=', string({row('Id')}))", "Open it in the Email log")}), {
+            "Handle_the_email": {"type": "Scope", "runAfter": {}, "actions": chain(handle)},
+            "Wait_before_the_next_attempt": {"type": "Wait", "runAfter": {"Handle_the_email": FAILED}, "inputs": {"interval": {"count": 10, "unit": "Second"}}}}),
+    }
+    waiting_rows = "CEStatus eq 'New' or CEStatus eq 'Processing'"
+    actions = chain({
+        "Finished": {"type": "InitializeVariable", "inputs": {"variables": [{"name": "Finished", "type": "boolean", "value": False}]}},
+        "Rules": compose("{{rules}}"),
+        "Settings_list": rest("GET", f"{items('Settings')}?$select=Title,CEValue"),
+        "Settings_as_text": select("body('Settings_list')?['value']", f"@concat({as_json(chr(105) + 'tem()?[' + chr(39) + 'Title' + chr(39) + ']')}, ':', {as_json('coalesce(item()?[' + chr(39) + 'CEValue' + chr(39) + '], ' + chr(39) * 2 + ')')})"),
+        "Settings": compose("@json(concat('{', join(body('Settings_as_text'), ','), '}'))"),
+        "Staff": compose(f"@split(replace(toLower(concat({BOX}, ';', coalesce({out('Settings', 'Staff addresses')}, ''))), ' ', ''), ';')"),
+        "Event_type_column": rest("GET", "_api/web/lists/getbytitle('Enquiries')/fields/getbyinternalnameortitle('CEEventType')?$select=Choices"),
+        "Event_types": compose("@body('Event_type_column')?['Choices']"),
+        "Work_through_the_log": {
+            "type": "Until", "expression": "@equals(variables('Finished'), true)", "limit": {"count": 200, "timeout": "PT2H"}, "actions": chain({
+                "Next_row": rest("GET", f"{items('Email log')}?$select={LOG_COLUMNS}&$orderby=CEReceived,Id&$top=1&$filter={waiting_rows}"),
+                "Nothing_left": condition("empty(body('Next_row')?['value'])",
+                                          {"Finish": {"type": "SetVariable", "runAfter": {}, "inputs": {"name": "Finished", "value": True}}}, chain(one_row))})},
+    })
+    work = {name: actions.pop(name) for name in list(actions) if name != "Finished"}
+    work["Rules"]["runAfter"] = {}
+    actions["Work"] = {"type": "Scope", "runAfter": {"Finished": OK}, "actions": work}
+    actions["When_the_flow_fails"] = {"type": "Scope", "runAfter": {"Work": FAILED}, "actions": chain({
+        "Tell_the_team": alert("The Email log could not be processed.", "'The next email starts the flow again.'", f"concat({RUN_LINK})", "Open the flow run"),
+        "Stop_as_failed": stop("LogNotProcessed", "The Email log could not be processed.")})}
+    status, decision = "triggerBody()?['CEStatus']?['Value']", "triggerBody()?['CEDecision']?['Value']"
+    trigger = connector(SHAREPOINT, "GetOnUpdatedItems", {"dataset": "@" + SITE, "table": "Email log"},
+                        recurrence={"frequency": "Minute", "interval": 1}, splitOn="@triggerOutputs()?['body/value']",
+                        conditions=[{"expression": f"@or(equals({status}, 'New'), and(equals({status}, 'Needs checking'), not(empty({decision}))))"}],
+                        runtimeConfiguration={"concurrency": {"runs": 1}})
+    return flow("Enquiry - Process email log", "Reads each waiting email with AI, finds its enquiry and applies the rules. One email at a time, oldest first.",
+                {"When_a_log_row_is_new_or_decided": trigger}, actions)
+
+
+FLOWS = {
+    "email-received": lambda: capture("Enquiry - Email received", "Adds every email that arrives in the enquiries mailbox to the Email log. Nothing else.", "Inbox", "In"),
+    "email-sent": lambda: capture("Enquiry - Email sent", "Adds every email the team sends from the enquiries mailbox to the Email log. Nothing else.", "SentItems", "Out"),
+    "process-email-log": process,
+}
+
+
+def text(name: str) -> str:
+    return json.dumps(FLOWS[name](), indent=2, ensure_ascii=False) + "\n"
+
+
+if __name__ == "__main__":
+    for each in FLOWS:
+        (FOLDER / f"{each}.json").write_text(text(each), encoding="utf-8", newline="\n")
+        print("written", each)

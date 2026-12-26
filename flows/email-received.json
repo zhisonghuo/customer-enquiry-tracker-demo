@@ -113,8 +113,8 @@
             "runAfter": {},
             "actions": {
               "Email_as_text": {
-                "type": "OpenApiConnection",
                 "runAfter": {},
+                "type": "OpenApiConnection",
                 "inputs": {
                   "host": {
                     "apiId": "/providers/Microsoft.PowerApps/apis/shared_conversionservice",
@@ -128,12 +128,12 @@
                 }
               },
               "Add_to_the_log": {
-                "type": "OpenApiConnection",
                 "runAfter": {
                   "Email_as_text": [
                     "Succeeded"
                   ]
                 },
+                "type": "OpenApiConnection",
                 "inputs": {
                   "host": {
                     "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
@@ -183,8 +183,8 @@
             "else": {
               "actions": {
                 "Tell_the_team": {
-                  "type": "OpenApiConnection",
                   "runAfter": {},
+                  "type": "OpenApiConnection",
                   "inputs": {
                     "host": {
                       "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
@@ -196,13 +196,12 @@
                       "location": "Channel",
                       "body/recipient/groupId": "@parameters('Customer enquiries - team ID (zhisong_CETeamId)')",
                       "body/recipient/channelId": "@parameters('Customer enquiries - channel ID (zhisong_CEChannelId)')",
-                      "body/messageBody": "@concat('<p><b>An email could not be logged.</b><br>Subject: ', replace(replace(if(empty(trim(coalesce(triggerOutputs()?['body/subject'], ''))), '(no subject)', take(triggerOutputs()?['body/subject'], 255)), '&', '&amp;'), '<', '&lt;'), '<br><a href=\"https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name'], '\">Open the flow run</a></p>')"
+                      "body/messageBody": "@concat('<p><b>An email could not be logged.</b><br>', replace(replace(concat('Subject: ', if(empty(trim(coalesce(triggerOutputs()?['body/subject'], ''))), '(no subject)', take(triggerOutputs()?['body/subject'], 255))), '&', '&amp;'), '<', '&lt;'), '<br><a href=\"', concat('https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name']), '\">Open the flow run</a></p>')"
                     },
                     "authentication": "@parameters('$authentication')"
                   }
                 },
                 "Stop_as_failed": {
-                  "type": "Terminate",
                   "runAfter": {
                     "Tell_the_team": [
                       "Succeeded",
@@ -211,6 +210,7 @@
                       "Skipped"
                     ]
                   },
+                  "type": "Terminate",
                   "inputs": {
                     "runStatus": "Failed",
                     "runError": {

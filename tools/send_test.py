@@ -10,6 +10,7 @@ temporary flow, which is deleted afterwards.
 from __future__ import annotations
 
 import argparse
+import base64
 import html
 import sys
 from datetime import datetime
@@ -26,6 +27,12 @@ MANUAL = {"manual": {"type": "Request", "kind": "Button", "inputs": {"schema": {
 OUTLOOK = "shared_office365"
 
 
+def resolve(text: str, settings: dict[str, str]) -> str:
+    """Turn emma, oakline, lucia, team, member and lead into their addresses."""
+    names = {**SENDERS, "member": "TEAM_MEMBER_UPN", "lead": "TEAM_LEAD_UPN"}
+    return ";".join(settings[names[part]] if part in names else part for part in addresses(text))
+
+
 def addresses(text: str) -> list[str]:
     return [a.strip().lower() for a in text.split(";") if a.strip()]
 
@@ -37,12 +44,14 @@ def check_recipients(text: str, settings: dict[str, str]) -> None:
         raise ValueError("test emails go only to the demo's own mailboxes; nothing was sent")
 
 
-def steps(settings: dict[str, str], sender: str, kind: str, subject: str, text: str, to: str = "", cc: str = "", new_subject: str = "") -> dict:
+def steps(settings: dict[str, str], sender: str, kind: str, subject: str, text: str, to: str = "", cc: str = "", new_subject: str = "", attachment: str = "") -> dict:
     box, body = settings[SENDERS[sender]], "<p>" + html.escape(text).replace("\n", "<br>") + "</p>"
     if kind == "new":
         to = to or (settings["MAILBOX"] if sender != "team" else "")
         check_recipients(f"{to};{cc}", settings)
         extra = {"emailMessage/Cc": cc} if cc else {}
+        if attachment:
+            extra["emailMessage/Attachments"] = [{"Name": attachment, "ContentBytes": base64.b64encode(b"Made-up test file.").decode()}]
         return {"Send": connector(OUTLOOK, "SendEmailV2", {"emailMessage/From": box, "emailMessage/To": to, "emailMessage/Subject": subject, "emailMessage/Body": body, **extra})}
     find = connector(OUTLOOK, "GetEmailsV3", {"mailboxAddress": box, "folderPath": "Inbox", "fetchOnlyUnread": False, "includeAttachments": False, "subjectFilter": subject, "top": 1})
     extra = {"replyParameters/Subject": new_subject} if new_subject else {}
@@ -65,13 +74,13 @@ def main() -> int:
     parser.add_argument("kind", choices=("new", "reply"))
     parser.add_argument("--subject", required=True)
     parser.add_argument("--text", required=True)
-    parser.add_argument("--to", default="", help="needed when the team writes a new email; emma, oakline and lucia are understood")
+    parser.add_argument("--to", default="", help="needed when the team writes a new email; short names work: emma;lead")
     parser.add_argument("--cc", default="")
     parser.add_argument("--new-subject", default="")
+    parser.add_argument("--attachment", default="", metavar="NAME", help="add a small made-up file with this name")
     args = parser.parse_args()
     dv = Dataverse()
-    to = dv.settings[SENDERS[args.to]] if args.to in SENDERS else args.to
-    print("sent", send(dv, args.sender, args.kind, args.subject, args.text, to=to, cc=args.cc, new_subject=args.new_subject), args.sender, args.kind, repr(args.new_subject or args.subject))
+    print("sent", send(dv, args.sender, args.kind, args.subject, args.text, to=resolve(args.to, dv.settings), cc=resolve(args.cc, dv.settings), new_subject=args.new_subject, attachment=args.attachment), args.sender, args.kind, repr(args.new_subject or args.subject))
     return 0
 
 
