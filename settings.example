@@ -1,0 +1,35 @@
+# Copy this to %LOCALAPPDATA%\customer-enquiry-demo\.env and fill it in there. Never commit the filled-in file.
+
+# Tenant and environment
+TENANT_ID=
+ENVIRONMENT_ID=
+DATAVERSE_URL=
+# A separate Azure CLI folder that is signed in to the demo tenant only, for example ~/.azure-demo
+AZURE_CONFIG_DIR=
+# Client ID of an app registration for the setup scripts and the list access
+PNP_CLIENT_ID=
+SITE_URL=
+# Windows name of the time zone in which the daily check runs, for example UTC
+TIME_ZONE=
+
+# People: the builder who owns the flows, a team member and a team lead
+OWNER_UPN=
+TEAM_MEMBER_UPN=
+TEAM_LEAD_UPN=
+
+# The shared mailbox and three made-up customers
+MAILBOX=
+CUSTOMER_EMMA=
+CUSTOMER_OAKLINE=
+CUSTOMER_LUCIA=
+
+# Written by site_setup.ps1
+TEAM_ID=
+CHANNEL_ID=
+
+# Connection IDs from Power Automate
+CONN_OFFICE365=
+CONN_SHAREPOINT=
+CONN_TEAMS=
+CONN_DATAVERSE=
+CONN_CONVERSION=

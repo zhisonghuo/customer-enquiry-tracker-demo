@@ -1,7 +1,7 @@
 import json
 
 from tools.lists import patient_session
-from tools.run_cases import CASES, SENDERS, burst_differences, compare
+from tools.run_cases import CASES, SENDERS, burst_differences, compare, send_steps
 
 ENQUIRY = {"case": "T1", "stage": "New", "guests": "60", "budget": {"has": "1,500"}}
 ROW = {"case": "T1", "status": "Done"}
@@ -68,3 +68,10 @@ def test_burst_reports_a_duplicate_enquiry_a_second_attempt_and_a_lost_email():
 def test_only_reading_is_repeated():
     retry = patient_session().get_adapter("https://example.com").max_retries
     assert retry.total == 5 and retry.allowed_methods == ("GET",)
+
+
+def test_each_sender_sends_one_email_after_the_other():
+    settings = {key: f"{short}@x.example" for short, key in SENDERS.items()}
+    emails = [{"from": sender, "kind": "new", "subject": "S", "text": "T"} for sender in ("emma", "lucia", "emma")]
+    steps = send_steps(settings, emails, {})
+    assert [step["runAfter"] for step in steps.values()] == [{}, {}, {"Send_0": ["Succeeded"]}]

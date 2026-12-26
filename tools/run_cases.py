@@ -98,14 +98,24 @@ def wait_until_done(lists: Lists, rows: int, seconds: int) -> None:
 
 
 # ---------------------------------------------------------------- sending
-def send_together(dv: Dataverse, emails: list[dict], references: dict[str, str]) -> None:
-    """All emails of one wave leave at the same moment, from one temporary flow."""
-    actions = {}
+def send_steps(settings: dict[str, str], emails: list[dict], references: dict[str, str]) -> dict:
+    """The senders work side by side, each one email after the other: Outlook slows down a mailbox that sends many at once."""
+    actions, last = {}, {}
     for number, email in enumerate(emails):
         subject = re.sub(r"\{ref:([^}]*)\}", lambda m: references[m[1]], email["subject"])
-        part = steps(dv.settings, email["from"], email["kind"], subject, email["text"], to=resolve(email.get("to", ""), dv.settings), new_subject=email.get("new_subject", ""))
+        part = steps(settings, email["from"], email["kind"], subject, email["text"], to=resolve(email.get("to", ""), settings), new_subject=email.get("new_subject", ""))
         text = json.dumps(part).replace("outputs('Find')", f"outputs('Find_{number}')").replace('"Find"', f'"Find_{number}"').replace('"Send"', f'"Send_{number}"')
-        actions |= json.loads(text)
+        part = json.loads(text)
+        if email["from"] in last:
+            part[next(iter(part))]["runAfter"] = {last[email["from"]]: ["Succeeded"]}
+        last[email["from"]] = f"Send_{number}"
+        actions |= part
+    return actions
+
+
+def send_together(dv: Dataverse, emails: list[dict], references: dict[str, str]) -> None:
+    """All emails of one wave leave within moments, from one temporary flow."""
+    actions = send_steps(dv.settings, emails, references)
     with TemporaryFlow(dv, "TEMP - Send test emails", MANUAL, actions) as flow:
         done = flow.run(180)
     failed = {name: str(step["outputs"])[:200] for name, step in done.items() if step["status"] != "Succeeded"}
