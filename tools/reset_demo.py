@@ -52,10 +52,19 @@ def find_emails(dv: Dataverse) -> list[tuple[str, str, dict]]:
     return list(found.values())
 
 
+def delete_steps(settings: dict[str, str], emails: list[tuple[str, str, dict]]) -> dict:
+    """One at a time in each mailbox: Outlook slows down a mailbox that gets many requests at once."""
+    actions, last = {}, {}
+    for number, (key, _, email) in enumerate(emails):
+        after = {last[key]: ["Succeeded"]} if key in last else {}
+        last[key] = f"Delete_{number}"
+        actions[last[key]] = connector(OUTLOOK, "DeleteEmail_V2", {"messageId": email["id"], "mailboxAddress": settings[key]}, after)
+    return actions
+
+
 def delete_emails(dv: Dataverse, emails: list[tuple[str, str, dict]]) -> None:
     for start in range(0, len(emails), 40):
-        actions = {f"Delete_{n}": connector(OUTLOOK, "DeleteEmail_V2", {"messageId": email["id"], "mailboxAddress": dv.settings[key]}) for n, (key, _, email) in enumerate(emails[start:start + 40])}
-        with TemporaryFlow(dv, "TEMP - Delete test emails", MANUAL, actions) as flow:
+        with TemporaryFlow(dv, "TEMP - Delete test emails", MANUAL, delete_steps(dv.settings, emails[start:start + 40])) as flow:
             failed = [name for name, step in flow.run(240).items() if step["status"] != "Succeeded"]
         if failed:
             raise RuntimeError(f"{len(failed)} emails were not deleted")
