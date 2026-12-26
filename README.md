@@ -32,6 +32,7 @@ The AI only reads. Fixed rules decide what changes, and the same email never cou
 - Encrypted emails, or emails over the connector's size limit, may not be seen.
 - If a customer has several open enquiries, a proposal sent as a new email needs the reference in its subject. Otherwise a person decides.
 - Enquiries stay open until somebody closes them. Old open ones lead to more emails that need checking.
+- Emails are processed one at a time, about two a minute. That suits a small team, not hundreds of emails an hour.
 - Attachments are noted but not read.
 - The mailbox must keep a copy of what is sent from it. An administrator sets this once.
 - New event types can be added in the list. Renaming a stage needs a change in the flow.
