@@ -14,6 +14,7 @@ All emails, companies and people are made up. The tests ran in a real Microsoft 
 | A new event in the conversation of a closed enquiry, while another enquiry is open | 2 | Waited for a person, no second enquiry |
 | Daily check, started by hand, with dates set by hand | 2 | Listed the right two of five made-up enquiries. A deleted log row was added back and changed nothing |
 | All 23 finished emails processed again, after a person had corrected a guest number | 1 | No enquiry changed, no new version was saved |
+| The same again, with the 19 finished emails of the second full run | 2 | No enquiry changed, no new version was saved |
 | 20 emails from three customers, received within 32 seconds | 1 | 20 emails logged and processed once each, one new enquiry for each customer, 17 left for a person |
 | Outside address: enquiry, proposal, details, then a yes with another subject | 1 | One enquiry, from New to Confirmed. The reply was matched by its thread, the yes by its address |
 | Forced failure: an AI answer that can't be used | 1 | 3 attempts, then Failed with exactly one Teams message; set back to New, it was processed normally |
