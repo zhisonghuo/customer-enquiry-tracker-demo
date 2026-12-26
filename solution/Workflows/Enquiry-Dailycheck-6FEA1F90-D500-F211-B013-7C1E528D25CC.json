@@ -147,7 +147,7 @@
                     ]
                   },
                   "type": "Compose",
-                  "inputs": "@if(greater(ticks(coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow())), ticks(addDays(utcNow(), -3))), coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow()), addDays(utcNow(), -3))"
+                  "inputs": "@if(greater(ticks(coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow())), ticks(addDays(utcNow(), -14))), coalesce(first(body('First_log_row')?['value'])?['CEReceived'], utcNow()), addDays(utcNow(), -14))"
                 },
                 "Logged_emails": {
                   "runAfter": {
@@ -444,7 +444,7 @@
                     "parameters": {
                       "dataset": "@parameters('Customer enquiries - site address (zhisong_CESiteUrl)')",
                       "parameters/method": "GET",
-                      "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items?$select=Id,Title,CECustomer,CEEventType,CEEventDate,CEReceived&$orderby=CEReceived&$top=500&$filter=CEStage eq 'New' and CELastFrom eq 'Customer'",
+                      "parameters/uri": "_api/web/lists/getbytitle('Enquiries')/items?$select=Id,Title,CECustomer,CEEventType,CEEventDate,CELastEmail&$orderby=CELastEmail&$top=500&$filter=(CEStage eq 'New' or CEStage eq 'Proposal sent') and CELastFrom eq 'Customer'",
                       "parameters/headers": {
                         "Accept": "application/json;odata=minimalmetadata",
                         "Content-Type": "application/json;odata=nometadata"
@@ -467,7 +467,7 @@
                   "type": "Query",
                   "inputs": {
                     "from": "@body('Open_enquiries')?['value']",
-                    "where": "@and(not(empty(item()?['CEReceived'])), greaterOrEquals(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CEReceived'], 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CEReceived'], 'UTC')), 864000000000), 7), 1), 5))), outputs('Limit')))"
+                    "where": "@and(not(empty(item()?['CELastEmail'])), greaterOrEquals(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CELastEmail'], 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CELastEmail'], 'UTC')), 864000000000), 7), 1), 5))), outputs('Limit')))"
                   }
                 },
                 "Lines": {
@@ -479,7 +479,7 @@
                   "type": "Select",
                   "inputs": {
                     "from": "@body('Late_enquiries')",
-                    "select": "@concat('<li>', concat('<a href=\"', parameters('Customer enquiries - site address (zhisong_CESiteUrl)'), '/Lists/Enquiries/DispForm.aspx?ID=', string(item()?['Id']), '\">', item()?['Title'], '</a>'), ': ', replace(replace(coalesce(item()?['CECustomer'], ''), '&', '&amp;'), '<', '&lt;'), ', ', concat(coalesce(item()?['CEEventType'], 'Event'), if(empty(item()?['CEEventDate']), '', concat(' on ', formatDateTime(addHours(item()?['CEEventDate'], 12), 'd MMMM yyyy', 'en-US')))), ', waiting ', string(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CEReceived'], 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CEReceived'], 'UTC')), 864000000000), 7), 1), 5)))), if(equals(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CEReceived'], 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CEReceived'], 'UTC')), 864000000000), 7), 1), 5))), 1), ' working day', ' working days'), '</li>')"
+                    "select": "@concat('<li>', concat('<a href=\"', parameters('Customer enquiries - site address (zhisong_CESiteUrl)'), '/Lists/Enquiries/DispForm.aspx?ID=', string(item()?['Id']), '\">', item()?['Title'], '</a>'), ': ', replace(replace(coalesce(item()?['CECustomer'], ''), '&', '&amp;'), '<', '&lt;'), ', ', concat(coalesce(item()?['CEEventType'], 'Event'), if(empty(item()?['CEEventDate']), '', concat(' on ', formatDateTime(addHours(item()?['CEEventDate'], 12), 'd MMMM yyyy', 'en-US')))), ', waiting ', string(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CELastEmail'], 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CELastEmail'], 'UTC')), 864000000000), 7), 1), 5)))), if(equals(sub(add(mul(div(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(utcNow(), 'UTC')), 864000000000), 7), 1), 5)), add(mul(div(div(ticks(convertFromUtc(item()?['CELastEmail'], 'UTC')), 864000000000), 7), 5), min(add(mod(div(ticks(convertFromUtc(item()?['CELastEmail'], 'UTC')), 864000000000), 7), 1), 5))), 1), ' working day', ' working days'), '</li>')"
                   }
                 },
                 "Emails_to_check": {
@@ -544,7 +544,7 @@
                           "location": "Channel",
                           "body/recipient/groupId": "@parameters('Customer enquiries - team ID (zhisong_CETeamId)')",
                           "body/recipient/channelId": "@parameters('Customer enquiries - channel ID (zhisong_CEChannelId)')",
-                          "body/messageBody": "@concat(if(greater(length(body('Late_enquiries')), 0), concat('<p><b>Customers waiting for our proposal: ', string(length(body('Late_enquiries'))), '</b></p><ul>', join(body('Lines'), ''), '</ul>'), ''), if(greater(length(body('Emails_to_check')?['value']), 0), concat('<p><b>Emails to check: ', string(length(body('Emails_to_check')?['value'])), '</b> <a href=\"', parameters('Customer enquiries - site address (zhisong_CESiteUrl)'), '/Lists/EmailLog/Needs%20checking.aspx\">Open the list</a></p>'), ''))"
+                          "body/messageBody": "@concat(if(greater(length(body('Late_enquiries')), 0), concat('<p><b>Customers waiting for our answer: ', string(length(body('Late_enquiries'))), '</b></p><ul>', join(body('Lines'), ''), '</ul>'), ''), if(greater(length(body('Emails_to_check')?['value']), 0), concat('<p><b>Emails to check: ', string(length(body('Emails_to_check')?['value'])), '</b> <a href=\"', parameters('Customer enquiries - site address (zhisong_CESiteUrl)'), '/Lists/EmailLog/Needs%20checking.aspx\">Open the list</a></p>'), ''))"
                         },
                         "authentication": "@parameters('$authentication')"
                       }

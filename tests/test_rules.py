@@ -45,7 +45,7 @@ def test_only_clear_confirmation_at_proposal_sent_confirms():
     assert [key for key, rule in AUTOMATIC.items() if rule["action"] == "confirm"] == ["confirmation|one|Proposal sent"]
 
 
-def test_create_only_without_open_enquiry():
+def test_create_only_when_no_open_enquiry_was_found():
     assert {key for key, rule in AUTOMATIC.items() if rule["action"] == "create"} == {"enquiry|none", "enquiry|closed"}
 
 

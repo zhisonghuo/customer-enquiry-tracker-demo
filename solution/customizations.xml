@@ -89,7 +89,7 @@
         <Description languagecode="1033" description="Reads each waiting email with AI, finds its enquiry and applies the rules. One email at a time, oldest first." />
       </Descriptions>
     </Workflow>
-    <Workflow WorkflowId="{6fea1f90-d500-f211-b013-7c1e528d25cc}" Name="Enquiry - Daily check" Description="Monday to Friday at 9:00: adds emails missing from the log, and reminds the team of customers who are waiting for a proposal.">
+    <Workflow WorkflowId="{6fea1f90-d500-f211-b013-7c1e528d25cc}" Name="Enquiry - Daily check" Description="Monday to Friday at 9:00: adds emails missing from the log, and reminds the team of customers who are waiting for an answer.">
       <JsonFileName>/Workflows/Enquiry-Dailycheck-6FEA1F90-D500-F211-B013-7C1E528D25CC.json</JsonFileName>
       <Type>1</Type>
       <Subprocess>0</Subprocess>
@@ -115,7 +115,7 @@
         <LocalizedName languagecode="1033" description="Enquiry - Daily check" />
       </LocalizedNames>
       <Descriptions>
-        <Description languagecode="1033" description="Monday to Friday at 9:00: adds emails missing from the log, and reminds the team of customers who are waiting for a proposal." />
+        <Description languagecode="1033" description="Monday to Friday at 9:00: adds emails missing from the log, and reminds the team of customers who are waiting for an answer." />
       </Descriptions>
     </Workflow>
   </Workflows>

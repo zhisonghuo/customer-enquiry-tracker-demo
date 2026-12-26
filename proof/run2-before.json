@@ -1,0 +1,225 @@
+{
+ "checked": "before",
+ "differences": [],
+ "actual": {
+  "log": {
+   "In Catering for our conference": {
+    "status": "Done",
+    "type": "enquiry",
+    "matched": "New enquiry",
+    "enquiry": "In Catering for our conference",
+    "note": ""
+   },
+   "In Our spring menu offers": {
+    "status": "Ignored",
+    "type": "other",
+    "matched": "",
+    "enquiry": "",
+    "note": ""
+   },
+   "In Summer lunch": {
+    "status": "Done",
+    "type": "enquiry",
+    "matched": "New enquiry",
+    "enquiry": "In Summer lunch",
+    "note": ""
+   },
+   "In Cena de aniversario": {
+    "status": "Done",
+    "type": "enquiry",
+    "matched": "New enquiry",
+    "enquiry": "In Cena de aniversario",
+    "note": ""
+   },
+   "Out RE: Summer lunch": {
+    "status": "Done",
+    "type": "proposal",
+    "matched": "Thread",
+    "enquiry": "In Summer lunch",
+    "note": ""
+   },
+   "Out RE: Catering for our conference": {
+    "status": "Done",
+    "type": "other",
+    "matched": "Thread",
+    "enquiry": "In Catering for our conference",
+    "note": ""
+   },
+   "Out RE: Cena de aniversario": {
+    "status": "Done",
+    "type": "other",
+    "matched": "Thread",
+    "enquiry": "In Cena de aniversario",
+    "note": ""
+   },
+   "In RE: Summer lunch": {
+    "status": "Done",
+    "type": "confirmation",
+    "matched": "Thread",
+    "enquiry": "In Summer lunch",
+    "note": ""
+   },
+   "In RE: Catering for our conference": {
+    "status": "Done",
+    "type": "details",
+    "matched": "Thread",
+    "enquiry": "In Catering for our conference",
+    "note": ""
+   },
+   "In Our budget": {
+    "status": "Done",
+    "type": "other",
+    "matched": "Address",
+    "enquiry": "In Catering for our conference",
+    "note": ""
+   },
+   "In Another event": {
+    "status": "Needs checking",
+    "type": "enquiry",
+    "matched": "Address",
+    "enquiry": "In Summer lunch",
+    "note": "This customer already has an open enquiry. Is this a second event or the same one?"
+   },
+   "In Important": {
+    "status": "Done",
+    "type": "other",
+    "matched": "Address",
+    "enquiry": "In Cena de aniversario",
+    "note": ""
+   },
+   "Out {ref}: our proposal": {
+    "status": "Done",
+    "type": "proposal",
+    "matched": "Reference",
+    "enquiry": "In Catering for our conference",
+    "note": ""
+   },
+   "In FW: Book launch": {
+    "status": "Needs checking",
+    "type": "enquiry",
+    "matched": "",
+    "enquiry": "",
+    "note": "Sent by one of our own people, perhaps a forwarded enquiry. Decide what to do with it."
+   },
+   "In RE: Cena de aniversario (boda)": {
+    "status": "Done",
+    "type": "enquiry",
+    "matched": "New enquiry",
+    "enquiry": "In RE: Cena de aniversario (boda)",
+    "note": ""
+   },
+   "In Go ahead": {
+    "status": "Done",
+    "type": "confirmation",
+    "matched": "Address",
+    "enquiry": "In Catering for our conference",
+    "note": ""
+   },
+   "Out Propuesta para su boda": {
+    "status": "Done",
+    "type": "proposal",
+    "matched": "Address",
+    "enquiry": "In RE: Cena de aniversario (boda)",
+    "note": ""
+   },
+   "In RE: Propuesta para su boda": {
+    "status": "Needs checking",
+    "type": "confirmation",
+    "matched": "Thread",
+    "enquiry": "In RE: Cena de aniversario (boda)",
+    "note": "The customer says yes but asks for a change."
+   },
+   "In Team dinner": {
+    "status": "Done",
+    "type": "enquiry",
+    "matched": "New enquiry",
+    "enquiry": "In Team dinner",
+    "note": ""
+   },
+   "In Please book it": {
+    "status": "Needs checking",
+    "type": "confirmation",
+    "matched": "Address",
+    "enquiry": "In Team dinner",
+    "note": "The customer confirms, but has several open enquiries. Choose the right one."
+   }
+  },
+  "enquiries": {
+   "In Catering for our conference": {
+    "reference": "ENQ-0037",
+    "customer": "Oakline Ltd",
+    "email": "oakline",
+    "type": "Conference",
+    "date": "2027-09-09",
+    "guests": "120",
+    "location": "Harbour Hall",
+    "budget": "6,000 euros",
+    "requests": "",
+    "language": "English",
+    "missing": "",
+    "stage": "Proposal sent",
+    "check": false
+   },
+   "In Summer lunch": {
+    "reference": "ENQ-0038",
+    "customer": "Emma Clarke",
+    "email": "emma",
+    "type": "Lunch",
+    "date": "2027-06-18",
+    "guests": "60",
+    "location": "Riverside Hall",
+    "budget": "1,500 euros",
+    "requests": "Two guests can't eat nuts.",
+    "language": "English",
+    "missing": "",
+    "stage": "Confirmed",
+    "check": true
+   },
+   "In Cena de aniversario": {
+    "reference": "ENQ-0039",
+    "customer": "Lucía Moreno",
+    "email": "lucia",
+    "type": "Dinner",
+    "date": "2027-05-20",
+    "guests": "40",
+    "location": "Casa del Lago",
+    "budget": "",
+    "requests": "Three vegetarians.",
+    "language": "Spanish",
+    "missing": "budget",
+    "stage": "Closed",
+    "check": false
+   },
+   "In RE: Cena de aniversario (boda)": {
+    "reference": "ENQ-0040",
+    "customer": "Lucía Moreno",
+    "email": "lucia",
+    "type": "Wedding",
+    "date": "2027-09-11",
+    "guests": "70",
+    "location": "Jardín Molino",
+    "budget": "",
+    "requests": "",
+    "language": "Spanish",
+    "missing": "budget",
+    "stage": "Proposal sent",
+    "check": true
+   },
+   "In Team dinner": {
+    "reference": "ENQ-0041",
+    "customer": "Oakline Ltd",
+    "email": "oakline",
+    "type": "Dinner",
+    "date": "2027-12-03",
+    "guests": "30",
+    "location": "Oak House",
+    "budget": "1,200 euros",
+    "requests": "",
+    "language": "English",
+    "missing": "",
+    "stage": "New",
+    "check": true
+   }
+  }
+ }
+}

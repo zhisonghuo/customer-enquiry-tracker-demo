@@ -175,6 +175,23 @@ def test_details_in_an_email_of_type_other_are_not_lost():
     assert "outputs('Kind_for_the_rule')" in json.dumps(process_actions()["Automatic_rule"]["inputs"])
 
 
+def test_details_in_a_confirmation_are_saved_and_differences_wait():
+    actions = process_actions()
+    assert "'confirm'" in actions["Takes_details"]["inputs"] and "'confirmation'" in actions["Takes_details"]["inputs"]
+    decide = actions["Decide"]["inputs"]
+    assert "outputs('Takes_details')" in decide["action"] and "Different_details" in decide["action"]
+    assert "outputs('Takes_details')" in json.dumps(actions["Detail_columns"]["inputs"])
+    assert any("CEMissing" in c and "Takes_details" in c for c in actions["All_columns"]["inputs"])
+
+
+def test_closed_conversation_with_another_open_enquiry_waits():
+    actions = process_actions()
+    assert "body('By_address')" in actions["Open_by_address"]["inputs"]["from"]
+    rule = actions["Automatic_rule"]["inputs"]
+    for text in rule.values():
+        assert "body('Open_by_address')" in text and "'closed'" in text and "'us_other'" in text
+
+
 # ---------------------------------------------------------------- a person decides
 def test_decision_path_does_not_run_the_prompt():
     actions = process_actions()
@@ -223,12 +240,12 @@ def test_daily_check_runs_weekdays_at_nine():
     assert trigger["recurrence"]["timeZone"] == "{{TIME_ZONE}}"  # from the private settings
 
 
-def test_catch_up_covers_three_days_and_both_folders():
+def test_catch_up_covers_two_weeks_and_both_folders():
     actions = dict(walk(daily()["actions"]))
     reads = [a["inputs"]["parameters"] for a in actions.values() if operation(a) == "GetEmailsV3"]
     assert {r["folderPath"] for r in reads} == {"Inbox", "SentItems"}
     assert all("Look_back_to" in r["searchQuery"] for r in reads)
-    assert "addDays(utcNow(), -3)" in actions["Look_back_to"]["inputs"]
+    assert "addDays(utcNow(), -14)" in actions["Look_back_to"]["inputs"]
     assert "First_log_row" in actions["Look_back_to"]["inputs"]  # never emails from before the start
 
 
@@ -247,6 +264,15 @@ def test_catch_up_writes_the_same_row_as_the_capture_flows():
 def test_nothing_to_report_means_no_message():
     actions = dict(walk(daily()["actions"]))
     assert "Send_the_reminder" in actions["Something_to_report"]["actions"] and not actions["Something_to_report"]["else"]["actions"]
+
+
+def test_reminder_counts_from_the_last_customer_email():
+    actions = dict(walk(daily()["actions"]))
+    uri = actions["Open_enquiries"]["inputs"]["parameters"]["parameters/uri"]
+    assert "CEStage eq 'New'" in uri and "CEStage eq 'Proposal sent'" in uri and "CELastFrom eq 'Customer'" in uri
+    late = json.dumps(actions["Late_enquiries"]["inputs"])
+    assert "['CELastEmail']" in late and "CEReceived" not in late
+    assert "for our answer" in json.dumps(actions["Send_the_reminder"]["inputs"])
 
 
 def test_working_days():

@@ -9,7 +9,7 @@ You keep working in Outlook. The list fills itself, and you decide only when an 
 3. If you send a proposal as a new email, put the reference in the subject, for example `ENQ-0012: our proposal`.
 4. When an enquiry is finished or cancelled, set its **Stage** to **Closed**. Otherwise the next email from that customer may need checking.
 
-On weekdays, the channel **Enquiry updates** gets one message if a customer has been waiting too long. No message means nobody is waiting.
+On weekdays, the channel **Enquiry updates** gets one message if a customer has been waiting too long for an answer, or if unclear emails wait for a decision. It covers enquiries at **New** and **Proposal sent**, and counts from the customer's last email. A short "thank you" also counts as an email, so an enquiry can be listed that needs no answer.
 
 ## Decide an unclear email
 
@@ -36,7 +36,7 @@ Open the list **Settings** and change the **Value**. No flow needs to be edited.
 | Setting | Use |
 |---|---|
 | Default owner | Email address of the person who gets new enquiries |
-| Reminder after working days | How long a customer may wait before the reminder |
+| Reminder after working days | How many working days a customer may wait for an answer before the reminder |
 | Staff addresses | Our own people. Their emails to the mailbox always wait for a person |
 | Subjects to ignore | How automatic replies start |
 

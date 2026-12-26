@@ -141,7 +141,7 @@ def main() -> int:
             print(f"{'WRONG' if wrong else 'ok   '} {email['id']} run {n} {step['seconds']:4.0f} s  {answers[-1]}  " + "; ".join(wrong))
     print(f"{len(results) - failed} of {len(results)} right")
     if args.save:
-        args.save.write_text(json.dumps({"when": datetime.now().isoformat(timespec="minutes"), "model": used, "results": results}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        args.save.write_text(json.dumps({"when": datetime.now().date().isoformat(), "model": used, "results": results}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return 1 if failed else 0
 
 

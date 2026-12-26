@@ -985,9 +985,21 @@
                                           "type": "Compose",
                                           "inputs": "@if(not(empty(body('Already_applied'))), first(body('Already_applied')), if(not(empty(body('Open'))), first(body('Open')), if(empty(outputs('Found')), json('{}'), first(outputs('Found')))))"
                                         },
-                                        "Kind_for_the_rule": {
+                                        "Open_by_address": {
                                           "runAfter": {
                                             "Enquiry": [
+                                              "Succeeded"
+                                            ]
+                                          },
+                                          "type": "Query",
+                                          "inputs": {
+                                            "from": "@body('By_address')",
+                                            "where": "@not(equals(item()?['CEStage'], 'Closed'))"
+                                          }
+                                        },
+                                        "Kind_for_the_rule": {
+                                          "runAfter": {
+                                            "Open_by_address": [
                                               "Succeeded"
                                             ]
                                           },
@@ -1003,8 +1015,8 @@
                                           },
                                           "type": "Compose",
                                           "inputs": {
-                                            "action": "@if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'person', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['action'], 'person'))",
-                                            "reason": "@if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'The reference in this email belongs to an enquiry of another customer.', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['reason'], 'There is no rule for this email.'))"
+                                            "action": "@if(or(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), and(equals(outputs('Match'), 'closed'), contains(createArray('Thread', 'Reference'), outputs('Matched_by')), not(empty(body('Open_by_address'))), not(equals(outputs('Kind'), 'us_other')))), 'person', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['action'], 'person'))",
+                                            "reason": "@if(and(equals(outputs('Matched_by'), 'Reference'), not(equals(outputs('Kind'), 'staff')), not(equals(toLower(coalesce(outputs('Enquiry')?['CEEmail'], '')), outputs('Address')))), 'The reference in this email belongs to an enquiry of another customer.', if(and(equals(outputs('Match'), 'closed'), contains(createArray('Thread', 'Reference'), outputs('Matched_by')), not(empty(body('Open_by_address'))), not(equals(outputs('Kind'), 'us_other'))), 'This conversation belongs to a closed enquiry, but the customer has an open one. Choose the right one.', coalesce(outputs('Rules')?['automatic']?[concat(outputs('Kind_for_the_rule'), '|', outputs('Match'), if(equals(outputs('Match'), 'one'), concat('|', outputs('Enquiry')?['CEStage']), ''))]?['reason'], 'There is no rule for this email.')))"
                                           }
                                         },
                                         "Rule": {
@@ -1019,9 +1031,18 @@
                                             "reason": "@if(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), if(and(empty(body('Chosen')), not(not(empty(body('Already_applied'))))), 'Choose the Enquiry first, then pick the Decision again.', if(and(empty(outputs('Row')?['CEType']), not(not(empty(body('Already_applied'))))), 'Choose the Email type first, then pick the Decision again.', 'Decided by a person.')), if(not(empty(outputs('Row')?['CEDecision'])), 'Decided by a person.', if(not(empty(body('Already_applied'))), '', outputs('Automatic_rule')?['reason'])))"
                                           }
                                         },
-                                        "Old": {
+                                        "Takes_details": {
                                           "runAfter": {
                                             "Rule": [
+                                              "Succeeded"
+                                            ]
+                                          },
+                                          "type": "Compose",
+                                          "inputs": "@or(contains(createArray('fill', 'confirm'), outputs('Rule')?['action']), and(equals(outputs('Rule')?['action'], 'touch'), equals(outputs('Kind'), 'confirmation')))"
+                                        },
+                                        "Old": {
+                                          "runAfter": {
+                                            "Takes_details": [
                                               "Succeeded"
                                             ]
                                           },
@@ -1143,8 +1164,8 @@
                                           },
                                           "type": "Compose",
                                           "inputs": {
-                                            "action": "@if(and(not(not(empty(outputs('Row')?['CEDecision']))), equals(outputs('Rule')?['action'], 'fill'), not(empty(body('Different_details')))), 'person', outputs('Rule')?['action'])",
-                                            "reason": "@if(and(not(not(empty(outputs('Row')?['CEDecision']))), equals(outputs('Rule')?['action'], 'fill'), not(empty(body('Different_details')))), 'New details differ from the record.', outputs('Rule')?['reason'])"
+                                            "action": "@if(and(not(not(empty(outputs('Row')?['CEDecision']))), outputs('Takes_details'), not(empty(body('Different_details')))), 'person', outputs('Rule')?['action'])",
+                                            "reason": "@if(and(not(not(empty(outputs('Row')?['CEDecision']))), outputs('Takes_details'), not(empty(body('Different_details')))), 'New details differ from the record.', outputs('Rule')?['reason'])"
                                           }
                                         },
                                         "Changes_the_enquiry": {
@@ -1194,7 +1215,7 @@
                                           },
                                           "type": "Select",
                                           "inputs": {
-                                            "from": "@if(and(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), contains(createArray('fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action'])), union(body('New_details'), body('Different_details')), if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Decide')?['action'], 'fill')), body('New_details'), json('[]')))",
+                                            "from": "@if(and(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), contains(createArray('fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action'])), union(body('New_details'), body('Different_details')), if(or(equals(outputs('Decide')?['action'], 'create'), and(outputs('Takes_details'), not(equals(outputs('Decide')?['action'], 'person')))), body('New_details'), json('[]')))",
                                             "select": "@concat('\"', item()?['column'], '\":', if(equals(item()?['column'], 'CEGuests'), item()?['save'], substring(string(createArray(item()?['save'])), 1, sub(length(string(createArray(item()?['save']))), 2))))"
                                           }
                                         },
@@ -1212,7 +1233,7 @@
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CELanguage\":', substring(string(createArray(if(contains(createArray('English', 'Spanish'), body('Answer')?['language']), body('Answer')?['language'], 'Other'))), 1, sub(length(string(createArray(if(contains(createArray('English', 'Spanish'), body('Answer')?['language']), body('Answer')?['language'], 'Other')))), 2))), '')",
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CEReceived\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
                                             "@if(equals(outputs('Decide')?['action'], 'create'), concat('\"CESource\":', substring(string(createArray(outputs('Row')?['CEMessageId'])), 1, sub(length(string(createArray(outputs('Row')?['CEMessageId']))), 2))), '')",
-                                            "@if(or(equals(outputs('Decide')?['action'], 'create'), equals(outputs('Decide')?['action'], 'fill'), and(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), contains(createArray('fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action']))), concat('\"CEMissing\":', substring(string(createArray(join(union(body('Missing_names'), if(empty(if(equals(outputs('Decide')?['action'], 'create'), outputs('Address'), outputs('Old')?['CEEmail'])), createArray('customer email'), json('[]'))), ', '))), 1, sub(length(string(createArray(join(union(body('Missing_names'), if(empty(if(equals(outputs('Decide')?['action'], 'create'), outputs('Address'), outputs('Old')?['CEEmail'])), createArray('customer email'), json('[]'))), ', ')))), 2))), '')",
+                                            "@if(or(equals(outputs('Decide')?['action'], 'create'), and(outputs('Takes_details'), not(equals(outputs('Decide')?['action'], 'person'))), and(equals(outputs('Row')?['CEDecision'], 'Apply to the chosen enquiry'), contains(createArray('fill', 'propose', 'confirm', 'touch'), outputs('Decide')?['action']))), concat('\"CEMissing\":', substring(string(createArray(join(union(body('Missing_names'), if(empty(if(equals(outputs('Decide')?['action'], 'create'), outputs('Address'), outputs('Old')?['CEEmail'])), createArray('customer email'), json('[]'))), ', '))), 1, sub(length(string(createArray(join(union(body('Missing_names'), if(empty(if(equals(outputs('Decide')?['action'], 'create'), outputs('Address'), outputs('Old')?['CEEmail'])), createArray('customer email'), json('[]'))), ', ')))), 2))), '')",
                                             "@if(and(equals(outputs('Decide')?['action'], 'propose'), equals(outputs('Old')?['CEStage'], 'New')), concat('\"CEStage\":', substring(string(createArray('Proposal sent')), 1, sub(length(string(createArray('Proposal sent'))), 2))), '')",
                                             "@if(and(equals(outputs('Decide')?['action'], 'propose'), or(empty(outputs('Old')?['CEProposalSent']), greater(ticks(outputs('Row')?['CEReceived']), ticks(coalesce(outputs('Old')?['CEProposalSent'], '1900-01-01T00:00:00Z'))))), concat('\"CEProposalSent\":', substring(string(createArray(outputs('Row')?['CEReceived'])), 1, sub(length(string(createArray(outputs('Row')?['CEReceived']))), 2))), '')",
                                             "@if(and(equals(outputs('Decide')?['action'], 'confirm'), not(equals(outputs('Old')?['CEStage'], 'Confirmed'))), concat('\"CEStage\":', substring(string(createArray('Confirmed')), 1, sub(length(string(createArray('Confirmed'))), 2))), '')",

@@ -33,7 +33,10 @@ TEXT = 100000000  # environment variable type: text
 def main() -> None:
     dv = Dataverse()
     if not dv.find("solutions", "uniquename", f"uniquename eq '{SOLUTION}'"):
-        publisher = dv.find("publishers", "publisherid", f"uniquename eq '{PUBLISHER}'")[0]["publisherid"]
+        publisher = dv.find("publishers", "publisherid", f"uniquename eq '{PUBLISHER}'")
+        if not publisher:
+            raise SystemExit(f"Create a publisher with the name {PUBLISHER} and the prefix zhisong first (Power Apps > Solutions > New solution > New publisher).")
+        publisher = publisher[0]["publisherid"]
         dv.call("POST", "solutions", {"uniquename": SOLUTION, "friendlyname": "Customer Enquiry Tracker", "version": "1.0.0.0",
                                       "description": "Portfolio demo: customer enquiries from Outlook to Microsoft Lists, synthetic data.", "publisherid@odata.bind": f"/publishers({publisher})"})
         print("created  solution")

@@ -123,13 +123,15 @@ def check_files(root: Path, checker: Checker) -> int:
 
 def check_history(repo: Path, checker: Checker) -> int:
     """Every stored file version, old file name, commit message and commit address, on all branches."""
-    log = git(repo, "log", "--all", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x01").decode("utf-8", "replace")
+    log = git(repo, "log", "--all", "--date=format:%z", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%ad %cd%x00%B%x01").decode("utf-8", "replace")
     commits = [c.strip("\n") for c in log.split("\x01") if c.strip("\n")]
     for commit in commits:
-        sha, author, author_mail, committer, committer_mail, message = commit.split("\x00", 5)
+        sha, author, author_mail, committer, committer_mail, zones, message = commit.split("\x00", 6)
         checker.text(f"commit message {sha[:7]}", f"{author} {committer}\n{message}")
         if not (author_mail.endswith(NO_REPLY) and committer_mail.endswith(NO_REPLY)):
             checker.hits.append(f"commit {sha[:7]}: commit email is not the GitHub no-reply address")
+        if set(zones.split()) != {"+0000"}:
+            checker.hits.append(f"commit {sha[:7]}: the date shows the builder's time zone (commit with TZ=UTC)")
 
     names = git(repo, "log", "--all", "-m", "--format=", "--name-only", "-z").decode("utf-8", "replace")
     for name in sorted({n.strip("\n") for n in names.split("\x00")} - {""}):

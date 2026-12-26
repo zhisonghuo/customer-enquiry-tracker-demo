@@ -30,7 +30,9 @@ flowchart LR
    |---|---|
    | Thread | an enquiry that already has an email from the same conversation |
    | Reference | an ENQ number in the subject or text; the customer's address must match too |
-   | Address | open enquiries from the same address |
+   | Address | enquiries from the same address |
+
+   Closed enquiries don't count. If the conversation belongs to a closed enquiry but the customer has an open one, a person chooses.
 
 6. The rules say what to do: create an enquiry, fill in details, move the stage, or ask a person.
 
@@ -42,7 +44,7 @@ flowchart LR
 
 ## Why a person's work is safe
 
-- On its own, the flow only fills empty details and moves a stage forward. A different value waits for a person.
+- On its own, the flow only fills empty details and moves a stage forward. This also holds for details in an email that says yes. A different value waits for a person.
 - SharePoint refuses an update if the record has changed since the flow read it. The email then gets a new attempt, which starts from the person's version.
 
 ## When something fails

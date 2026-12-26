@@ -30,6 +30,11 @@ try {
             Add-RecipientPermission -Identity $Mailbox -Trustee $person -AccessRights SendAs -Confirm:$false -WarningAction SilentlyContinue | Out-Null
         }
     }
+    if (-not (Get-Recipient -Identity $settings.MAILBOX -ErrorAction SilentlyContinue)) {
+        $alias = ($settings.MAILBOX -split '@')[0]
+        New-Mailbox -Shared -Name 'Customer Enquiries (Demo)' -Alias $alias -PrimarySmtpAddress $settings.MAILBOX | Out-Null
+        Write-Host 'created  the enquiries mailbox'
+    }
     foreach ($key in $customers.Keys) {
         $c = $customers[$key]; $address = "$($c.Alias)@$domain"
         if (-not (Get-Recipient -Identity $address -ErrorAction SilentlyContinue)) {

@@ -2,6 +2,7 @@
 
 All secrets here are fake and are put together at run time, so this file itself stays clean.
 """
+import os
 import subprocess
 from pathlib import Path
 
@@ -18,6 +19,7 @@ FAKE_GITHUB_KEY = "gh" + "p_" + "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY1zA3"
 class Repo:
     def __init__(self, base: Path):
         self.dir = base / "repo"
+        self.dates: dict[str, str] = {}
         self.env = base / "private.env"
         self.deny = base / "denylist.txt"
         self.dir.mkdir()
@@ -30,7 +32,7 @@ class Repo:
         self.commit("first")
 
     def git(self, *args: str) -> None:
-        subprocess.run(["git", *args], cwd=self.dir, check=True, capture_output=True)
+        subprocess.run(["git", *args], cwd=self.dir, check=True, capture_output=True, env=os.environ | {"TZ": "UTC"} | self.dates)
 
     def write(self, name: str, text: str) -> None:
         path = self.dir / name
@@ -163,6 +165,15 @@ def test_wrong_commit_email_blocks(repo, capsys):
     assert repo.check() == 1
     out = capsys.readouterr().out
     assert "commit email" in out and "client-company" not in out
+
+
+@pytest.mark.parametrize("which", ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"])
+def test_commit_with_a_local_time_zone_blocks(repo, capsys, which):
+    repo.dates = {which: "2030-01-02T03:04:05-0330"}
+    repo.write("a.md", "ok\n")
+    repo.commit("with a local time")
+    assert repo.check() == 1
+    assert "time zone" in capsys.readouterr().out
 
 
 def make_pdf(path: Path, text: str, author: str = "") -> None:
