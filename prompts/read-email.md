@@ -7,6 +7,7 @@ The AI prompt that reads one email. Built in the portal; this file is the copy o
 | Name | `CE Read email` |
 | Inputs, all text | `direction`, `subject`, `text`, `received`, `eventTypes` |
 | Output | JSON, with the example below |
+| Model | GPT Chat Latest (standard); temperature is fixed at 1. The model behind this name changes, so rerun `tools/check_prompt.py` from time to time |
 
 ## Instructions
 
