@@ -181,7 +181,10 @@
      ],
      "location": [
       "town hall"
-     ]
+     ],
+     "eventType": {
+      "maybe": "Lunch"
+     }
     }
    }
   },
@@ -203,7 +206,10 @@
     "language": "English",
     "fields": {
      "customer": "Emma Clarke",
-     "guests": "80"
+     "guests": "80",
+     "eventType": {
+      "maybe": "Lunch"
+     }
     }
    }
   },
@@ -381,7 +387,10 @@
     "asksForChanges": null,
     "language": "English",
     "fields": {
-     "customer": null
+     "customer": null,
+     "eventType": {
+      "maybe": "Lunch"
+     }
     }
    }
   },
@@ -402,7 +411,10 @@
     "asksForChanges": null,
     "language": "English",
     "fields": {
-     "customer": null
+     "customer": null,
+     "eventType": {
+      "maybe": "Lunch"
+     }
     }
    }
   },

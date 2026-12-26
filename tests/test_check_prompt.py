@@ -70,12 +70,21 @@ def test_words_in_any_order_and_alternatives():
     assert compare(email, answer(fields={"budget": {"value": "2,400", "state": "found"}})) != []
 
 
+def test_a_value_only_in_the_subject_may_be_found_or_left_empty():
+    fields = {k: v for k, v in EMAIL["expected"]["fields"].items() if k != "eventType"} | {"eventType": {"maybe": "Lunch"}}
+    email = expecting(fields=fields)
+    assert compare(email, answer()) == []
+    assert compare(email, answer(fields={"eventType": {"value": "", "state": "missing"}})) == []
+    assert "INVENTED eventType" in compare(email, answer(fields={"eventType": {"value": "Dinner", "state": "found"}}))[0]
+
+
 def test_the_twenty_emails_are_complete():
     data = json.loads((ROOT / "test-set" / "emails.json").read_text(encoding="utf-8"))
     assert [e["id"] for e in data["emails"]] == [f"P{n:02}" for n in range(1, 21)]
     for email in data["emails"]:
         assert set(email["expected"]["fields"]) <= set(FIELDS), email["id"]
         event_type = email["expected"]["fields"].get("eventType")
+        event_type = event_type["maybe"] if isinstance(event_type, dict) else event_type
         assert event_type is None or event_type in data["eventTypes"], email["id"]
 
 

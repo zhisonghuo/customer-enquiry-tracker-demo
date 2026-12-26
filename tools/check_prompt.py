@@ -34,8 +34,8 @@ def plain(text: str) -> str:
 def compare(email: dict, answer: dict) -> list[str]:
     """Differences between what is expected of this email and the prompt's answer; empty when everything is right.
 
-    Expected fields: text = exactly this; list = all these words, "a|b" allows either; {"state": "unclear"}; null = not
-    checked; a field that is left out must be empty.
+    Expected fields: text = exactly this; list = all these words, "a|b" allows either; {"state": "unclear"}; {"maybe": "x"} = x
+    or empty, for a value that is only in the subject; null = not checked; a field that is left out must be empty.
     """
     expected, wrong = email["expected"], []
     kind, clear = answer.get("emailType"), answer.get("clear")
@@ -58,6 +58,9 @@ def compare(email: dict, answer: dict) -> list[str]:
             wrong.append(f"{name}: value {value!r} does not fit state {state!r}")
         elif want is None:
             continue
+        elif isinstance(want, dict) and "maybe" in want:
+            if value and plain(value) != plain(want["maybe"]):
+                wrong.append(f"INVENTED {name}: {value!r}")
         elif want == "" and value:
             wrong.append(f"INVENTED {name}: {value!r}")
         elif isinstance(want, dict) and state != want["state"]:

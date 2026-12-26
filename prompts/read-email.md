@@ -46,7 +46,7 @@ fields:
 - guests: digits only. A range such as "60 to 70" is unclear.
 - location: where the event takes place, as written. The address in a signature is not the location.
 - specialRequests: food wishes and other requests for the event, in English. If the date or the number of guests is unclear, add the customer's own words about it here.
-- budget: the amount with its currency, as the customer wrote it. The words around it in English.
+- budget: the amount as the customer wrote it, with the currency if one is given. An amount without a currency is still found. The words around it in English.
 - customerEmail: only an email address of the customer that is written in the text.
 Write values in English. Names, places and addresses stay as written.
 
